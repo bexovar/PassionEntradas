@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   AVISO_CLIENTE,
   clientePuedeCancelar,
@@ -10,6 +10,18 @@ import {
 import { etapaDe, type Etapa, type OpEtapa } from "@/lib/etapas";
 import { avisoDeCambio } from "@/lib/notificaciones";
 import { mockApplyAction, mockClienteInformarPago, mockCreateOp } from "@/lib/mock-db";
+
+// Las operaciones de prueba tienen fechas fijas (pedido de pago el 18/11 a
+// las 10:00 UTC) y la etapa se calcula contra la hora actual: pasadas las 24 h
+// para pagar, "esperando pago" pasa a "vencido". Sin fijar el reloj, el test
+// empezó a fallar solo el 19/11. Se congela una hora después del pedido.
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-11-18T11:00:00Z"));
+});
+afterAll(() => {
+  vi.useRealTimers();
+});
 
 const op = (o: Partial<OpEtapa> = {}): OpEtapa => ({
   status: "esperando_entrada",
