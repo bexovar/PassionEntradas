@@ -8,7 +8,7 @@ import { avisarActividad } from "@/lib/actividad-cliente";
 import { LANGS, TX, type Lang } from "@/lib/tienda-i18n";
 import TicketMark from "@/components/TicketMark";
 
-// Destino del link de recuperación (PKCE ?code=...): con esa sesión el usuario
+// Destino del link de recuperación (?token_hash=... o PKCE ?code=...): con esa sesión el usuario
 // setea una contraseña nueva y entra. Estética de la tienda.
 function useLang() {
   const [lang, setLang] = useState<Lang>("es");
@@ -57,6 +57,17 @@ export default function RecuperarPage() {
     let vivo = true;
     async function preparar() {
       const url = new URL(window.location.href);
+      // Link del mail con el dominio propio: la plantilla de Supabase apunta a
+      // {{ .SiteURL }}/recuperar?token_hash=...&type=recovery (no a supabase.co,
+      // que los filtros de spam ven como dominio distinto al remitente).
+      const tokenHash = url.searchParams.get("token_hash");
+      if (tokenHash && url.searchParams.get("type") === "recovery") {
+        const { error } = await supabase.auth.verifyOtp({ type: "recovery", token_hash: tokenHash });
+        if (!vivo) return;
+        window.history.replaceState(null, "", url.pathname);
+        setFase(error ? "invalido" : "listo");
+        return;
+      }
       const code = url.searchParams.get("code");
       if (code) {
         const { error } = await supabase.auth.exchangeCodeForSession(code);
