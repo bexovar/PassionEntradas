@@ -202,6 +202,17 @@ export default function TicketsPanel({
   // dispararían dos POST antes de que el disabled llegue a pintarse.
   const enviando = useRef(false);
 
+  // Editando, los otros sectores ya publicados del mismo evento (mismo nombre
+  // y fecha que el form): no se puede sumar uno que ya existe.
+  const hermanos = editando
+    ? tickets.filter(
+        (t) =>
+          t.id !== editando.id &&
+          t.evento.trim().toLowerCase() === form.evento.trim().toLowerCase() &&
+          (t.fecha ?? "").slice(0, 10) === form.fecha
+      )
+    : [];
+
   function set<K extends keyof typeof empty>(key: K, value: string) {
     setForm((f) => ({ ...f, [key]: value }));
   }
@@ -291,7 +302,11 @@ export default function TicketsPanel({
       push("error", "La fecha del evento es obligatoria");
       return;
     }
-    const vistos = new Set<string>();
+    // Editando, los sectores ya publicados del evento cuentan como vistos: un
+    // sector nuevo con el mismo nombre sería un duplicado en la tienda.
+    const vistos = new Set<string>(
+      hermanos.map((t) => (t.categoria ?? "").trim().toLowerCase()).filter(Boolean)
+    );
     for (let i = 0; i < sectores.length; i++) {
       const s = sectores[i];
       const n = sectores.length > 1 ? ` (sector ${i + 1})` : "";
@@ -305,16 +320,22 @@ export default function TicketsPanel({
         return;
       }
       const stockNum = Math.trunc(Number(s.stock));
-      // Editando se permite stock 0 (agotada pero visible "sin cupo"); en el
-      // alta tiene que haber al menos 1.
-      const minStock = editando ? 0 : 1;
+      // El sector que se edita admite stock 0 (agotada pero visible "sin
+      // cupo"); uno nuevo —en el alta o sumado al editar— al menos 1.
+      const editandoEste = editando !== null && i === 0;
+      const minStock = editandoEste ? 0 : 1;
       if (!s.stock.trim() || !Number.isFinite(stockNum) || stockNum < minStock) {
-        push("error", editando ? `Stock inválido${n}` : `El stock debe ser al menos 1${n}`);
+        push("error", editandoEste ? `Stock inválido${n}` : `El stock debe ser al menos 1${n}`);
         return;
       }
       const clave = s.categoria.trim().toLowerCase();
       if (vistos.has(clave)) {
-        push("error", `El sector "${s.categoria.trim()}" está repetido`);
+        push(
+          "error",
+          hermanos.some((t) => (t.categoria ?? "").trim().toLowerCase() === clave)
+            ? `El sector "${s.categoria.trim()}" ya está publicado para este evento`
+            : `El sector "${s.categoria.trim()}" está repetido`
+        );
         return;
       }
       vistos.add(clave);
@@ -346,12 +367,52 @@ export default function TicketsPanel({
           push("error", data.error ?? "No se pudo guardar la entrada");
           return;
         }
+        const actualizada = data.row as TicketFull;
         setTickets((prev) =>
-          prev.map((t) => (t.id === editando.id ? (data.row as TicketFull) : t))
+          prev.map((t) => (t.id === editando.id ? actualizada : t))
         );
         const pasada = eventoPasado(form.fecha);
+
+        // Sectores sumados al editar: se publican como entradas nuevas del
+        // mismo evento, con los mismos datos y el mismo mapa.
+        const nuevos = sectores.slice(1);
+        if (nuevos.length > 0) {
+          const resNuevos = await fetch("/api/tickets", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              ticket: {
+                ...form,
+                sectores: nuevos,
+                imagen_url: mapa !== undefined ? mapa : (actualizada.imagen_url ?? null),
+              },
+            }),
+          });
+          const dataNuevos = await resNuevos.json();
+          if (!resNuevos.ok) {
+            // El cambio ya quedó guardado: se sigue editando la versión nueva
+            // con los sectores a sumar todavía en el form, para reintentar.
+            setEditando(actualizada);
+            push(
+              "error",
+              `Se guardaron los cambios, pero no se pudieron sumar los sectores: ${
+                dataNuevos.error ?? "error desconocido"
+              }`
+            );
+            return;
+          }
+          setTickets((prev) => [...(dataNuevos.rows as TicketFull[]), ...prev]);
+        }
+
         cancelarEdicion();
-        push("success", pasada ? `Entrada actualizada. ${AVISO_PASADA}` : "Entrada actualizada en la tienda");
+        push(
+          "success",
+          pasada
+            ? `Entrada actualizada. ${AVISO_PASADA}`
+            : nuevos.length > 0
+              ? `Entrada actualizada y ${nuevos.length === 1 ? "1 sector sumado" : `${nuevos.length} sectores sumados`}`
+              : "Entrada actualizada en la tienda"
+        );
         return;
       }
 
@@ -652,7 +713,9 @@ export default function TicketsPanel({
                   <div className="flex items-end gap-3">
                     <div className="min-w-0 flex-1">
                       <label className={labelCls}>
-                        Sector {sectores.length > 1 ? i + 1 : ""} *
+                        {editando && i > 0
+                          ? "Sector nuevo *"
+                          : `Sector ${sectores.length > 1 ? i + 1 : ""} *`}
                       </label>
                       <input
                         className={inputCls}
@@ -661,7 +724,9 @@ export default function TicketsPanel({
                         placeholder="Platea Alta"
                       />
                     </div>
-                    {sectores.length > 1 && (
+                    {/* Editando, el primero es el sector que se edita: no se
+                        quita desde acá (para eso está "Borrar"). */}
+                    {sectores.length > 1 && !(editando && i === 0) && (
                       <button
                         type="button"
                         aria-label={`Quitar sector ${i + 1}`}
@@ -694,7 +759,10 @@ export default function TicketsPanel({
                       <label className={labelCls}>Stock *</label>
                       <input
                         type="number"
-                        min={1}
+                        // El sector que se edita puede quedar agotado (0); sin
+                        // esto el navegador frenaba el guardado de una entrada
+                        // con stock 0 antes de llegar a la validación propia.
+                        min={editando && i === 0 ? 0 : 1}
                         step={1}
                         className={`${inputCls} font-mono`}
                         value={s.stock}
@@ -742,8 +810,15 @@ export default function TicketsPanel({
                 </div>
               ))}
 
-              {/* Editando, la entrada es UNA (un sector): sin agregar más. */}
-              {!editando && sectores.length < MAX_SECTORES && (
+              {/* Editando también se pueden sumar sectores al mismo evento: se
+                  publican como entradas nuevas al guardar. */}
+              {editando && hermanos.length > 0 && (
+                <p className="text-xs text-muted">
+                  Ya publicados para este evento:{" "}
+                  {hermanos.map((t) => t.categoria ?? "General").join(", ")}
+                </p>
+              )}
+              {sectores.length < MAX_SECTORES && (
                 <button
                   type="button"
                   onClick={() => setSectores((prev) => [...prev, sectorVacio()])}
