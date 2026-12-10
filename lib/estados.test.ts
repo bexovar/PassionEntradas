@@ -147,9 +147,13 @@ describe("estadoPublicoDe — los pasos del cliente", () => {
     expect(estadoPublicoDe({ ...base, tipo: "consulta" })).toBe("pedido_confirmado");
   });
 
-  it("con la entrada en mano, el cliente ya puede pagar", () => {
+  it("TKT-31: la entrada del proveedor no le pide el pago (eso lo hace pedir el pago)", () => {
+    expect(estadoPublicoDe({ ...base, tipo: "operacion", entrada_recibida_at: AYER })).toBe("pedido_confirmado");
     expect(
-      estadoPublicoDe({ ...base, tipo: "pedido", confirmada_at: null, entrada_recibida_at: AYER })
+      estadoPublicoDe({ ...base, tipo: "pedido", confirmada_at: AYER, entrada_recibida_at: AYER })
+    ).toBe("pedido_confirmado");
+    expect(
+      estadoPublicoDe({ ...base, tipo: "pedido", confirmada_at: AYER, pago_pedido_at: AYER, entrada_recibida_at: AYER })
     ).toBe("listo_para_pagar");
   });
 

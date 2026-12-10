@@ -79,22 +79,25 @@ describe("TKT-21: se avanza de a un paso, y se vuelve uno", () => {
   });
 
 
-  it("solo se marca el siguiente; el pago se puede verificar sin aviso del cliente", () => {
+  it("el pago se puede verificar sin aviso del cliente; la entrega espera todo", () => {
     const o = op();
     expect(puedeMarcar(o, "informar")).toBe(true);
     expect(puedeMarcar(o, "pago")).toBe(true);
-    expect(puedeMarcar(o, "proveedor")).toBe(false);
-    expect(puedeMarcar(o, "entrada")).toBe(false);
     expect(puedeMarcar(o, "cerrar")).toBe(false);
-    expect(motivoBloqueo(o, "entrada", true)).toBe("Primero marcá «Pago verificado»");
+    expect(motivoBloqueo(o, "cerrar", true)).toBe("Primero marcá «Pago verificado»");
     expect(pasoSiguiente(o)).toBe("pago");
   });
 
-  it("solo se desmarca el último", () => {
-    const o = op({ pago_confirmado_at: "x", pago_proveedor_at: "x" });
-    expect(puedeDesmarcar(o, "proveedor")).toBe(true);
-    expect(puedeDesmarcar(o, "pago")).toBe(false);
-    expect(motivoBloqueo(o, "pago", false)).toBe("Primero desmarcá «Pago al proveedor»");
+  it("el eje del cliente se desmarca de atrás para adelante", () => {
+    const entregada = op({ pago_confirmado_at: "x", pago_proveedor_at: "x", entrada_recibida_at: "x", cerrada_at: "x" });
+    expect(puedeDesmarcar(entregada, "cerrar")).toBe(true);
+    expect(puedeDesmarcar(entregada, "pago")).toBe(false);
+    expect(motivoBloqueo(entregada, "pago", false)).toBe("Primero desmarcá «Entregada al cliente»");
+    // "Pago informado" queda atado al pago verificado.
+    const verificado = op({ pago_informado_at: "x", pago_confirmado_at: "x" });
+    expect(puedeDesmarcar(verificado, "informar")).toBe(false);
+    expect(motivoBloqueo(verificado, "informar", false)).toBe("Primero desmarcá «Pago verificado»");
+    expect(puedeDesmarcar(verificado, "pago")).toBe(true);
   });
 
   it("con el pago verificado ya no tiene sentido 'pago informado'", () => {
@@ -119,6 +122,64 @@ describe("TKT-21: se avanza de a un paso, y se vuelve uno", () => {
     expect(puedePedirReembolso(op({ pago_informado_at: "x" }))).toBe(true);
     expect(puedePedirReembolso(op({ pago_confirmado_at: "x", pago_proveedor_at: "x" }))).toBe(true);
     expect(puedePedirReembolso(op({ pago_confirmado_at: "x", cerrada_at: "x" }))).toBe(false);
+  });
+});
+
+describe("TKT-31: los pasos con el proveedor no esperan el pago del cliente", () => {
+  it("en 'Esperando pago' se marcan 'Pago al proveedor' y 'Entrada del proveedor'", () => {
+    const o = op();
+    expect(etapaDe(o, AHORA)).toBe("esperando_pago");
+    expect(puedeMarcar(o, "proveedor")).toBe(true);
+    expect(puedeMarcar(o, "entrada")).toBe(true);
+    expect(motivoBloqueo(o, "proveedor", true)).toBeNull();
+    expect(motivoBloqueo(o, "entrada", true)).toBeNull();
+    // También vencido o con el pago informado.
+    expect(puedeMarcar(op({ pago_pedido_at: hace(48) }), "entrada")).toBe(true);
+    expect(puedeMarcar(op({ pago_informado_at: "x" }), "proveedor")).toBe(true);
+  });
+
+  it("entre ellos no hay orden: la entrada puede llegar antes que el pago al proveedor", () => {
+    const conEntrada = op({ entrada_recibida_at: "x" });
+    expect(puedeMarcar(conEntrada, "proveedor")).toBe(true);
+    const pagado = op({ pago_proveedor_at: "x" });
+    expect(puedeMarcar(pagado, "entrada")).toBe(true);
+  });
+
+  it("marcarlos no mueve la etapa del cliente: sigue esperando su pago", () => {
+    const stockPropio = op({ pago_proveedor_at: "x", entrada_recibida_at: "x" });
+    expect(etapaDe(stockPropio, AHORA)).toBe("esperando_pago");
+    expect(etapaDe({ ...stockPropio, pago_pedido_at: hace(25) }, AHORA)).toBe("vencido");
+    expect(etapaDe({ ...stockPropio, pago_informado_at: "x" }, AHORA)).toBe("pago_informado");
+    // Lo que destraba sigue siendo verificar el pago.
+    expect(pasoSiguiente(stockPropio)).toBe("pago");
+    // Con el pago verificado ya está lista para enviar.
+    expect(etapaDe({ ...stockPropio, pago_confirmado_at: "x" }, AHORA)).toBe("listo_para_enviar");
+    expect(pasoSiguiente({ ...stockPropio, pago_confirmado_at: "x" })).toBe("cerrar");
+  });
+
+  it("la entrega al cliente sigue pidiendo el pago verificado", () => {
+    const stockPropio = op({ pago_proveedor_at: "x", entrada_recibida_at: "x" });
+    expect(puedeMarcar(stockPropio, "cerrar")).toBe(false);
+    expect(motivoBloqueo(stockPropio, "cerrar", true)).toBe("Primero marcá «Pago verificado»");
+  });
+
+  it("se desmarcan solos, y el pago del cliente no queda atado a ellos", () => {
+    const o = op({ pago_proveedor_at: "x", entrada_recibida_at: "x" });
+    expect(puedeDesmarcar(o, "proveedor")).toBe(true);
+    expect(puedeDesmarcar(o, "entrada")).toBe(true);
+    const pagada = { ...o, pago_confirmado_at: "x" };
+    expect(puedeDesmarcar(pagada, "pago")).toBe(true);
+    expect(puedeDesmarcar(pagada, "proveedor")).toBe(true);
+    // Entregada: primero se desmarca la entrega.
+    const entregada = { ...pagada, cerrada_at: "x" };
+    expect(puedeDesmarcar(entregada, "entrada")).toBe(false);
+    expect(motivoBloqueo(entregada, "proveedor", false)).toBe("Primero desmarcá «Entregada al cliente»");
+  });
+
+  it("un pedido sin confirmar, cancelado o en reembolso sigue sin poder marcarlos", () => {
+    expect(puedeMarcar(op({ confirmada_at: null, pago_pedido_at: null }), "entrada")).toBe(false);
+    expect(puedeMarcar(op({ status: "cancelada" }), "proveedor")).toBe(false);
+    expect(puedeMarcar(op({ pago_informado_at: "x", reembolso_at: "x" }), "entrada")).toBe(false);
   });
 });
 

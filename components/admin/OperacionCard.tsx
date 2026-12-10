@@ -590,10 +590,11 @@ export default function OperacionCard({
               </div>
             )}
 
-            {/* Los pasos, EN ORDEN (TKT-21): se marca solo el siguiente y se
-                desmarca solo el último; los demás quedan bloqueados con el
-                motivo. "Pago informado" es opcional: el pago se puede
-                verificar en el banco sin que el cliente avise. */}
+            {/* Los pasos (TKT-21): los del cliente en orden; los del
+                proveedor sin orden y sin esperar el pago del cliente (TKT-31,
+                stock propio). Lo bloqueado muestra el motivo. "Pago
+                informado" es opcional: el pago se puede verificar en el banco
+                sin que el cliente avise. */}
             {!readOnly && !cancelada && !cerrada && !op.reembolso_at && (
               <>
               <p className="mt-4 h-4 text-right text-[10px] font-medium text-muted" aria-live="polite">

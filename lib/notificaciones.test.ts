@@ -10,20 +10,18 @@ const op = (extra: Record<string, unknown> = {}) =>
 describe("avisoDeCambio", () => {
   it("los tres momentos", () => {
     expect(avisoDeCambio(op(), op({ confirmada_at: "x" }))).toBe("pedido_confirmado");
-    expect(avisoDeCambio(op({ confirmada_at: "x" }), op({ confirmada_at: "x", entrada_recibida_at: "x" }))).toBe("para_pagar");
+    expect(avisoDeCambio(op({ confirmada_at: "x" }), op({ confirmada_at: "x", pago_pedido_at: "x" }))).toBe("para_pagar");
     expect(avisoDeCambio(op({ pago_confirmado_at: "x" }), op({ pago_confirmado_at: "x", cerrada_at: "x" }))).toBe("entregada");
   });
   it("saltear pasos avisa solo el de llegada", () => {
-    expect(avisoDeCambio(op(), op({ confirmada_at: "x", entrada_recibida_at: "x" }))).toBe("para_pagar");
+    expect(avisoDeCambio(op(), op({ confirmada_at: "x", pago_pedido_at: "x" }))).toBe("para_pagar");
   });
   it("desmarcar o reabrir no avisa (solo cuando el pedido avanza)", () => {
-    const conf = { confirmada_at: "x" };
-    // Para pagar -> Confirmado (se desmarcó la entrada).
-    expect(avisoDeCambio(op({ ...conf, entrada_recibida_at: "x" }), op(conf))).toBeNull();
+    const conf = { confirmada_at: "x", pago_pedido_at: "x" };
     // Entregada -> Para pagar (se desmarcó la entrega).
-    expect(avisoDeCambio(op({ ...conf, entrada_recibida_at: "x", cerrada_at: "x" }), op({ ...conf, entrada_recibida_at: "x" }))).toBeNull();
-    // Una del staff (nace confirmada) a la que se le desmarca la entrada.
-    expect(avisoDeCambio(op({ tipo: "operacion", entrada_recibida_at: "x" }), op({ tipo: "operacion" }))).toBeNull();
+    expect(avisoDeCambio(op({ ...conf, cerrada_at: "x" }), op(conf))).toBeNull();
+    // Pagado -> Para pagar (se desmarcó el pago).
+    expect(avisoDeCambio(op({ ...conf, pago_confirmado_at: "x" }), op(conf))).toBeNull();
     // Reabrir una cancelada.
     expect(avisoDeCambio(op({ tipo: "operacion", status: "cancelada" }), op({ tipo: "operacion" }))).toBeNull();
     expect(avisoDeCambio(op({ ...conf, status: "cancelada" }), op(conf))).toBeNull();
@@ -32,11 +30,19 @@ describe("avisoDeCambio", () => {
     // Pagado: el cliente ya lo sabe.
     expect(avisoDeCambio(op({ entrada_recibida_at: "x" }), op({ entrada_recibida_at: "x", pago_confirmado_at: "x" }))).toBeNull();
     expect(avisoDeCambio(op({ confirmada_at: "x" }), op({ confirmada_at: "x", status: "cancelada" }))).toBeNull();
-    // Desmarcar la entrada vuelve a "Confirmado": no se re-avisa (la clave lo frena igual).
+    // Sin cambios no hay aviso.
     expect(avisoDeCambio(op({ confirmada_at: "x" }), op({ confirmada_at: "x" }))).toBeNull();
   });
   it("una operación del staff nace confirmada: el primer aviso es Para pagar", () => {
-    expect(avisoDeCambio(op({ tipo: "operacion" }), op({ tipo: "operacion", entrada_recibida_at: "x" }))).toBe("para_pagar");
+    expect(avisoDeCambio(op({ tipo: "operacion" }), op({ tipo: "operacion", pago_pedido_at: "x" }))).toBe("para_pagar");
+  });
+  it("TKT-31: los pasos con el proveedor no le avisan nada al cliente", () => {
+    // Stock propio: entrada y pago al proveedor antes de que el cliente pague.
+    for (const base of [{ tipo: "operacion" }, { confirmada_at: "x" }, { confirmada_at: "x", pago_pedido_at: "x" }]) {
+      expect(avisoDeCambio(op(base), op({ ...base, entrada_recibida_at: "x" }))).toBeNull();
+      expect(avisoDeCambio(op(base), op({ ...base, pago_proveedor_at: "x" }))).toBeNull();
+      expect(avisoDeCambio(op({ ...base, entrada_recibida_at: "x" }), op(base))).toBeNull();
+    }
   });
 });
 
