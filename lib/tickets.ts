@@ -50,6 +50,10 @@ export type TicketFull = Ticket & {
   url_origen: string | null;
   scraped_at: string;
   updated_at: string;
+  // Solo las propias, en el panel de Entradas: cuántas tienen tomadas los
+  // pedidos confirmados (`stock` es lo que queda disponible). No es columna:
+  // la suma la página con la función vendidas_propias (TKT-33).
+  vendidas?: number;
 };
 
 export type SyncRun = {

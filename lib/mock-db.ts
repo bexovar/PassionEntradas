@@ -2,7 +2,13 @@
 // Vive en globalThis para sobrevivir al hot-reload del dev server; se
 // resetea al reiniciar el proceso. NO usar en producción.
 
-import { avisoDeSobreventa, movimientoDeStock, type LineaDescontada } from "@/lib/stock";
+import {
+  avisoDeSobreventa,
+  disponiblesDesdeTotal,
+  movimientoDeStock,
+  vendidasPorTicket,
+  type LineaDescontada,
+} from "@/lib/stock";
 import {
   bloqueoEnAccesos,
   listarMiembros,
@@ -735,6 +741,29 @@ export function mockAjustarStockManual(ticketId: string, delta: number): void {
   t.stock = Math.max(0, (t.stock ?? 0) + delta);
   t.disponible = (t.stock ?? 0) > 0;
   t.updated_at = new Date().toISOString();
+}
+
+// Espejo de vendidas_propias (migración 0062).
+export function mockVendidasManual(): Map<string, number> {
+  return vendidasPorTicket(db().ops as (Operacion & { stock_descontado?: LineaDescontada[] })[]);
+}
+
+// Espejo de ajustar_stock_propio (migración 0062): el total que se carga en
+// Editar menos lo vendido queda disponible; menos de lo vendido no se puede.
+export function mockAjustarStockTotal(
+  id: string,
+  total: number
+): { ok: true; stock_antes: number | null; stock: number; vendidas: number } | { ok: false; error: string; vendidas?: number } | null {
+  const t = db().manual.find((x) => x.id === id);
+  if (!t) return null;
+  const vendidas = mockVendidasManual().get(id) ?? 0;
+  const ajuste = disponiblesDesdeTotal(total, vendidas);
+  if (!ajuste.ok) return { ok: false, error: ajuste.error, vendidas };
+  const stock_antes = t.stock ?? null;
+  t.stock = ajuste.stock;
+  t.disponible = ajuste.stock > 0;
+  t.updated_at = new Date().toISOString();
+  return { ok: true, stock_antes, stock: ajuste.stock, vendidas };
 }
 
 export function mockDeleteManual(id: string): boolean {

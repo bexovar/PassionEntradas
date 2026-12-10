@@ -4,7 +4,14 @@ import { refrescarTienda } from "@/lib/refrescar-tienda";
 import { createServerSupabase, createAdminSupabase } from "@/lib/supabase/server";
 import { ERROR_MONEDA, formatFecha, parseMoneda } from "@/lib/operaciones";
 import { getRol } from "@/lib/auth";
-import { isMock, mockDeleteManual, mockListManual, mockUpdateManual } from "@/lib/mock-db";
+import {
+  isMock,
+  mockAjustarStockTotal,
+  mockDeleteManual,
+  mockListManual,
+  mockUpdateManual,
+} from "@/lib/mock-db";
+import { errorTotalMenorAVendidas } from "@/lib/stock";
 import { parsePrecio } from "@/lib/precios";
 import { actorDe, actorDemo, registrarActividad, type Actor, type NuevaActividad } from "@/lib/actividad";
 
@@ -48,7 +55,17 @@ export async function PATCH(
   const ciudad = String(t.ciudad ?? "").trim();
   const categoria = String(t.categoria ?? "").trim();
   const fecha = String(t.fecha ?? "").trim();
-  const stock = Math.trunc(Number(t.stock));
+  // TKT-33: se edita el stock TOTAL (disponibles + vendidas), no lo
+  // disponible: lo disponible lo calcula la base contra las vendidas del
+  // momento. Una pestaña con el panel anterior todavía manda `stock` (lo
+  // disponible de su foto, que es justo lo que pisaba las ventas): se frena.
+  if (t.stock_total === undefined) {
+    return NextResponse.json(
+      { error: "El panel se actualizó: recargá la página para editar la entrada" },
+      { status: 409 }
+    );
+  }
+  const total = String(t.stock_total ?? "").trim() === "" ? NaN : Number(t.stock_total);
   // Moneda de la entrada: pesos o dólares (el euro es solo de Passion).
   const moneda = parseMoneda(t.moneda);
   if (!moneda) return NextResponse.json({ error: ERROR_MONEDA }, { status: 400 });
@@ -96,9 +113,9 @@ export async function PATCH(
     }
     costo = null;
   }
-  // En edición se permite stock 0 (agotada pero visible "sin cupo"): puede
-  // pasar por el descuento automático al cerrar operaciones.
-  if (!Number.isFinite(stock) || stock < 0) {
+  // En edición el total puede ser igual a lo vendido (agotada pero visible
+  // "sin cupo"); menor, no (lo valida la base, que sabe cuántas se vendieron).
+  if (!Number.isInteger(total) || total < 0) {
     return NextResponse.json({ error: "Stock inválido" }, { status: 400 });
   }
 
@@ -125,25 +142,28 @@ export async function PATCH(
     ...(costo != null ? { precio_costo: costo } : {}),
     moneda_origen: moneda,
     moneda_final: moneda,
-    stock,
-    disponible: stock > 0,
+    // stock y disponible no van acá: los mueve el ajuste por total (abajo).
   };
-
-  // Lo que queda guardado, para comparar con el antes en el registro.
-  const nuevo: Nuevo = { evento, competicion, ciudad, categoria, fecha, precio, moneda, costo, stock };
 
   let row: unknown;
   // Valores previos, solo para el registro de actividad.
   let antes: Previa | null = null;
+  // Cómo quedó el stock: lo disponible, lo vendido y lo que había antes.
+  let ajuste: AjusteHecho;
   if (isMock()) {
     // mockUpdateManual cambia la fila en el lugar: copia antes de tocarla.
     const previa = mockListManual().find((m) => m.id === id);
     antes = previa ? { ...previa } : null;
+    // Primero el stock: si el total no alcanza para lo vendido no se toca nada.
+    const aj = mockAjustarStockTotal(id, total);
+    if (!aj) return NextResponse.json({ error: "No encontrada" }, { status: 404 });
+    if (!aj.ok) return NextResponse.json({ error: aj.error }, { status: 400 });
+    ajuste = aj;
     const res = mockUpdateManual(id, patch);
     if (!res) {
       return NextResponse.json({ error: "No encontrada" }, { status: 404 });
     }
-    row = res;
+    row = { ...res };
   } else {
     const admin = createAdminSupabase();
     // Si la lectura falla se registra igual, sin el "antes".
@@ -154,6 +174,27 @@ export async function PATCH(
       .eq("source", "manual")
       .maybeSingle();
     antes = (previa as Previa | null) ?? null;
+    // Primero el stock, en la base y con la fila bloqueada (migración 0062):
+    // si el total no alcanza para lo vendido, no se guarda nada.
+    const { data: aj, error: errStock } = await admin.rpc("ajustar_stock_propio", {
+      p_id: id,
+      p_total: total,
+    });
+    if (errStock) {
+      return NextResponse.json({ error: `No se pudo ajustar el stock: ${errStock.message}` }, { status: 500 });
+    }
+    const r = aj as RespuestaAjuste | null;
+    if (!r) return NextResponse.json({ error: "No encontrada" }, { status: 404 });
+    if ("error" in r) {
+      return NextResponse.json(
+        {
+          error:
+            r.error === "menor_a_vendidas" ? errorTotalMenorAVendidas(r.vendidas ?? 0) : "Stock inválido",
+        },
+        { status: 400 }
+      );
+    }
+    ajuste = { stock_antes: r.stock_antes, stock: r.stock, vendidas: r.vendidas };
     const { data, error } = await admin
       .from("tickets")
       .update(patch)
@@ -169,6 +210,24 @@ export async function PATCH(
     }
     row = data;
   }
+  // El panel muestra las vendidas junto al total: van con la fila.
+  row = { ...(row as object), vendidas: ajuste.vendidas };
+
+  // Lo que queda guardado, para comparar con el antes en el registro.
+  const nuevo: Nuevo = {
+    evento,
+    competicion,
+    ciudad,
+    categoria,
+    fecha,
+    precio,
+    moneda,
+    costo,
+    stock: ajuste.stock,
+    stock_antes: ajuste.stock_antes,
+    total,
+    vendidas: ajuste.vendidas,
+  };
 
   // El mapa es del evento: se aplica a todos sus sectores propios.
   if (tocaMapa) {
@@ -317,8 +376,20 @@ type Nuevo = {
   moneda: string;
   // null = no vino en el body: el costo guardado no se tocó.
   costo: number | null;
+  // Disponible que quedó, el que había (leído con la fila bloqueada), el
+  // total cargado y las vendidas del momento (TKT-33).
   stock: number;
+  stock_antes: number | null;
+  total: number;
+  vendidas: number;
 };
+
+// Lo que devuelve ajustar_stock_propio (migración 0062).
+type RespuestaAjuste =
+  | { stock_antes: number | null; stock: number; vendidas: number }
+  | { error: "menor_a_vendidas" | "total_invalido"; vendidas?: number };
+
+type AjusteHecho = { stock_antes: number | null; stock: number; vendidas: number };
 
 function monto(n: number | null | undefined, moneda: string | null | undefined): string {
   if (n == null) return "sin cargar";
@@ -334,6 +405,14 @@ function dia(f: string | null | undefined): string | null {
 function nombreEntrada(t: { evento?: string | null; fecha?: string | null; categoria?: string | null }): string {
   const d = dia(t.fecha);
   return [`${t.evento || "Entrada"}${d ? ` (${formatFecha(d)})` : ""}`, t.categoria].filter(Boolean).join(" · ");
+}
+
+// "16 (2 vendidas, 14 disponibles)"; sin ventas, solo el total.
+function detalleStock(n: { total: number; vendidas: number; stock: number }): string {
+  if (n.vendidas <= 0) return String(n.total);
+  return `${n.total} (${n.vendidas} ${n.vendidas === 1 ? "vendida" : "vendidas"}, ${n.stock} ${
+    n.stock === 1 ? "disponible" : "disponibles"
+  })`;
 }
 
 // En la demo el mapa es una data URL enorme: no aporta en el detalle.
@@ -367,7 +446,7 @@ function actividadEdicion(
   if (!antes) {
     return {
       ...base,
-      resumen: `Editó la entrada ${nombre}: ${monto(nuevo.precio, nuevo.moneda)}, stock ${nuevo.stock}`,
+      resumen: `Editó la entrada ${nombre}: ${monto(nuevo.precio, nuevo.moneda)}, stock total ${detalleStock(nuevo)}`,
       detalle: { despues: nuevo, ...(mapa.toca ? { mapa: urlMapa(mapa.url) } : {}), sin_antes: true, ...notas },
     };
   }
@@ -405,10 +484,13 @@ function actividadEdicion(
       partes.push(`costo ${monto(costoAntes, monedaAntes)} → ${monto(nuevo.costo, nuevo.moneda)}`);
     }
   }
-  const stockAntes = antes.stock ?? null;
-  if (stockAntes !== nuevo.stock) {
-    cambios.stock = { antes: stockAntes, despues: nuevo.stock };
-    partes.push(`stock ${stockAntes ?? "—"} → ${nuevo.stock}`);
+  // El total de antes = lo disponible de ese momento + las vendidas. Si no
+  // cambió, lo disponible tampoco (las ventas mueven las dos cosas juntas).
+  const totalAntes = nuevo.stock_antes == null ? null : nuevo.stock_antes + nuevo.vendidas;
+  if (totalAntes !== nuevo.total) {
+    cambios.stock = { antes: nuevo.stock_antes, despues: nuevo.stock };
+    cambios.stock_total = { antes: totalAntes, despues: nuevo.total };
+    partes.push(`stock total ${totalAntes ?? "—"} → ${detalleStock(nuevo)}`);
   }
   if (mapa.toca && (antes.imagen_url ?? null) !== (mapa.url ?? null)) {
     cambios.mapa = { antes: urlMapa(antes.imagen_url), despues: urlMapa(mapa.url) };

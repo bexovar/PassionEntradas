@@ -7,6 +7,7 @@ import { eventoPasado, type SyncRun, type TicketFull } from "@/lib/tickets";
 import { ToastViewport, useToast } from "./Toast";
 import { parsePrecio } from "@/lib/precios";
 import { formatMonto, type Moneda } from "@/lib/operaciones";
+import { disponiblesDesdeTotal, stockTotal } from "@/lib/stock";
 import Combo from "./Combo";
 
 // Autocompletado de la competición (components/admin/Combo, el mismo del
@@ -126,6 +127,10 @@ const sectorVacio = (): SectorForm => ({
   stock: "1",
 });
 const MAX_SECTORES = 20;
+// Una entrada recién publicada no tiene ventas (TKT-33: Editar carga el total
+// = disponibles + vendidas, y necesita saber cuántas hay).
+const conCeroVendidas = (rows: unknown): TicketFull[] =>
+  ((rows ?? []) as TicketFull[]).map((t) => ({ ...t, vendidas: 0 }));
 // Una entrada con fecha pasada no se ve en la tienda ni en la lista: sin este
 // aviso, al publicarla parecía que no se había guardado.
 const AVISO_PASADA = 'La fecha ya pasó: no se ve en la tienda y queda en "Ver pasadas".';
@@ -243,7 +248,10 @@ export default function TicketsPanel({
         moneda: t.moneda_final ?? "USD",
         costo: t.precio_costo != null ? String(t.precio_costo) : "",
         comision: comision > 0 ? String(comision) : "",
-        stock: String(t.stock ?? 0),
+        // TKT-33: se edita el TOTAL (disponibles + vendidas). Las ventas no lo
+        // cambian, así que este número sigue valiendo aunque mientras se edita
+        // se confirme un pedido: lo disponible lo recalcula el server.
+        stock: String(stockTotal(t.stock, t.vendidas)),
       },
     ]);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -320,12 +328,24 @@ export default function TicketsPanel({
         return;
       }
       const stockNum = Math.trunc(Number(s.stock));
-      // El sector que se edita admite stock 0 (agotada pero visible "sin
-      // cupo"); uno nuevo —en el alta o sumado al editar— al menos 1.
+      // El sector que se edita admite quedar agotado (total = vendidas,
+      // visible "sin cupo"); uno nuevo —en el alta o sumado al editar— al
+      // menos 1.
       const editandoEste = editando !== null && i === 0;
-      const minStock = editandoEste ? 0 : 1;
-      if (!s.stock.trim() || !Number.isFinite(stockNum) || stockNum < minStock) {
-        push("error", editandoEste ? `Stock inválido${n}` : `El stock debe ser al menos 1${n}`);
+      if (editandoEste) {
+        if (editando.vendidas == null) {
+          push("error", "No se pudieron leer las vendidas de esta entrada: recargá la página");
+          return;
+        }
+        const ajuste = s.stock.trim()
+          ? disponiblesDesdeTotal(stockNum, editando.vendidas)
+          : ({ ok: false, error: "Stock inválido" } as const);
+        if (!ajuste.ok) {
+          push("error", `${ajuste.error}${n}`);
+          return;
+        }
+      } else if (!s.stock.trim() || !Number.isFinite(stockNum) || stockNum < 1) {
+        push("error", `El stock debe ser al menos 1${n}`);
         return;
       }
       const clave = s.categoria.trim().toLowerCase();
@@ -356,7 +376,8 @@ export default function TicketsPanel({
               costo: s.costo,
               comision: s.comision,
               moneda: s.moneda,
-              stock: s.stock,
+              // El total, no lo disponible (ver empezarEdicion).
+              stock_total: s.stock,
               // undefined no viaja en el JSON: el mapa no se toca.
               ...(mapa !== undefined ? { imagen_url: mapa } : {}),
             },
@@ -401,7 +422,7 @@ export default function TicketsPanel({
             );
             return;
           }
-          setTickets((prev) => [...(dataNuevos.rows as TicketFull[]), ...prev]);
+          setTickets((prev) => [...conCeroVendidas(dataNuevos.rows), ...prev]);
         }
 
         cancelarEdicion();
@@ -426,7 +447,7 @@ export default function TicketsPanel({
         push("error", data.error ?? "No se pudo publicar la entrada");
         return;
       }
-      setTickets((prev) => [...(data.rows as TicketFull[]), ...prev]);
+      setTickets((prev) => [...conCeroVendidas(data.rows), ...prev]);
       const nuevaComp = form.competicion.trim();
       if (nuevaComp && !comps.includes(nuevaComp)) {
         setComps((prev) => [...prev, nuevaComp].sort());
@@ -756,18 +777,35 @@ export default function TicketsPanel({
                       </select>
                     </div>
                     <div>
-                      <label className={labelCls}>Stock *</label>
+                      {/* Editando se carga el TOTAL (TKT-33): lo disponible
+                          es el total menos lo vendido, y no puede bajar de
+                          lo vendido. Un sector nuevo no tiene ventas: es lo
+                          mismo. */}
+                      <label className={labelCls}>
+                        {editando && i === 0 ? "Stock total *" : "Stock *"}
+                      </label>
                       <input
                         type="number"
-                        // El sector que se edita puede quedar agotado (0); sin
-                        // esto el navegador frenaba el guardado de una entrada
-                        // con stock 0 antes de llegar a la validación propia.
-                        min={editando && i === 0 ? 0 : 1}
+                        // El sector que se edita puede quedar agotado (total =
+                        // vendidas); sin esto el navegador frenaba el guardado
+                        // antes de llegar a la validación propia.
+                        min={editando && i === 0 ? (editando.vendidas ?? 0) : 1}
                         step={1}
                         className={`${inputCls} font-mono`}
                         value={s.stock}
                         onChange={(e) => setSector(i, "stock", e.target.value)}
                       />
+                      {editando && i === 0 && (
+                        <p className="mt-1 text-[11px] text-muted">
+                          {editando.vendidas == null
+                            ? "No se pudieron leer las vendidas: recargá la página"
+                            : `Vendidas: ${editando.vendidas} · Disponibles: ${
+                                s.stock.trim() && Number(s.stock) >= editando.vendidas
+                                  ? Math.trunc(Number(s.stock)) - editando.vendidas
+                                  : "—"
+                              }`}
+                        </p>
+                      )}
                     </div>
                     <div>
                       <label className={labelCls}>Precio de costo</label>
@@ -945,7 +983,10 @@ export default function TicketsPanel({
                     <Dato k="Sector" v={t.categoria ?? "General"} />
                     <Dato k="Fecha" v={fmtFechaCorta(t.fecha)} />
                     <Dato k="Lugar" v={t.ciudad ?? "—"} ancho />
-                    <Dato k="Stock" v={String(t.stock ?? 0)} />
+                    {/* Stock = lo que queda en la tienda; las vendidas son
+                        las que ya tomaron pedidos confirmados (TKT-33). */}
+                    <Dato k="Disponibles" v={String(t.stock ?? 0)} />
+                    {t.vendidas != null && <Dato k="Vendidas" v={String(t.vendidas)} />}
                     <Dato
                       k="Precio de venta"
                       v={venta != null ? formatMonto(venta, moneda) : "A consultar"}
