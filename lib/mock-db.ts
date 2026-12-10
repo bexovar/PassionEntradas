@@ -697,14 +697,32 @@ function mockStockOperacion(op: Operacion, tomar: boolean): string | null {
 
 export function mockUpdateOp(
   id: string,
-  patch: Partial<Pick<Operacion, "notas" | "fecha_evento">>
+  patch: Partial<Pick<Operacion, "notas" | "fecha_evento" | "monto" | "fee" | "cantidad">>
 ): { ok: true; op: Operacion } | { ok: false; status: number; error: string } {
   const op = db().ops.find((o) => o.id === id);
   if (!op) return { ok: false, status: 404, error: "Operación no encontrada" };
   if ("notas" in patch) op.notas = patch.notas ?? null;
   if ("fecha_evento" in patch) op.fecha_evento = patch.fecha_evento ?? null;
+  if (patch.monto != null) op.monto = patch.monto;
+  if (patch.fee != null) op.fee = patch.fee;
+  if (patch.cantidad != null) op.cantidad = patch.cantidad;
   op.updated_at = new Date().toISOString();
   return { ok: true, op };
+}
+
+// Espejo del DELETE de la API (TKT-32): borra la operación y lo que cuelga
+// de ella (en la base, ON DELETE CASCADE; las consultas quedan sin vínculo).
+// Las reglas de cuándo se puede las chequea la ruta antes de llamar.
+export function mockDeleteOp(id: string): boolean {
+  const d = db();
+  const i = d.ops.findIndex((o) => o.id === id);
+  if (i < 0) return false;
+  d.ops.splice(i, 1);
+  d.items = d.items.filter((x) => x.operacion_id !== id);
+  d.facturas = d.facturas.filter((f) => f.operacion_id !== id);
+  d.avisos = d.avisos.filter((a) => a.operacion_id !== id);
+  for (const c of d.consultas) if (c.operacion_id === id) c.operacion_id = null;
+  return true;
 }
 
 // ---- tickets manuales ------------------------------------------------------------
