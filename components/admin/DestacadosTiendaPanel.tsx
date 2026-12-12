@@ -3,11 +3,17 @@
 import { useEffect, useMemo, useState } from "react";
 import Combo from "@/components/admin/Combo";
 import type { OpcionCombo } from "@/lib/combo";
-import { claveEvento, MAX_DESTACADOS, type Destacado, type EventoDestacable } from "@/lib/destacados";
+import {
+  claveEvento,
+  LUGARES_DESTACADOS,
+  MAX_DESTACADOS,
+  type Destacado,
+  type EventoDestacable,
+} from "@/lib/destacados";
 
 // Destacados de la tienda (TKT-14): el bloque del medio de /entradas, entre
-// el buscador y los más próximos. Curado a mano: se elige del catálogo y se
-// ordena acá. Sin ninguno, la tienda muestra los que tienen stock.
+// el buscador y los más próximos. Los elegidos acá van primero y el resto de
+// los lugares se completa con los próximos con stock (TKT-28).
 
 // Mismo campo que el panel del carrusel.
 const campo = "h-10 w-full rounded-lg border border-line bg-white px-3 text-sm focus:border-brand focus:outline-none";
@@ -125,9 +131,10 @@ export default function DestacadosTiendaPanel({ eventos = [] }: { eventos?: Even
         <div className="perf-line-light mx-5" />
         <div className="space-y-4 p-5">
           <p className="text-sm text-[#4A4E5E]">
-            Los eventos que elijas acá van en el medio de la tienda, debajo del buscador, en este orden (hasta{" "}
-            {MAX_DESTACADOS}). Los que tienen stock se muestran primero. Si no elegís ninguno, la tienda muestra los
-            que tienen stock más próximos. Los cambios se ven sin desplegar.
+            La tienda muestra siempre {LUGARES_DESTACADOS} eventos en el medio, debajo del buscador. Los que elijas acá
+            van primero, en este orden, y los lugares que quedan se completan solos con los próximos que tienen stock.
+            Si elegís {LUGARES_DESTACADOS} o más, se muestran solo los tuyos (hasta {MAX_DESTACADOS}). Un elegido que ya
+            pasó no ocupa lugar. Los cambios se ven sin desplegar.
           </p>
 
           {aviso && (

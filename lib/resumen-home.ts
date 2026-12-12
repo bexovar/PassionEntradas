@@ -1,5 +1,5 @@
 import { compararAZ } from "@/lib/orden";
-import { claveEvento, MAX_DESTACADOS, type Destacado } from "@/lib/destacados";
+import { claveEvento, LUGARES_DESTACADOS, MAX_DESTACADOS, type Destacado } from "@/lib/destacados";
 import { buildEvents, type EventoAgrupado, type Ticket } from "@/lib/tickets";
 
 // Lo que muestra la home de la tienda (/entradas), calculado en el SERVER.
@@ -16,15 +16,18 @@ export type EventoHome = Omit<EventoAgrupado, "ubicaciones">;
 export type ResumenHome = {
   totalEv: number;
   totalStock: number;
-  // Bloque del medio: los curados en el panel o, sin curar, los que tienen stock.
+  // Bloque del medio (TKT-28): los elegidos en el panel primero, en su orden,
+  // y los lugares libres hasta LUGARES_DESTACADOS con los próximos que tienen
+  // stock.
   destacados: EventoHome[];
-  // true si `destacados` es la curaduría del panel (no el respaldo automático).
+  // true si hay al menos un elegido del panel en el bloque.
   curados: boolean;
   // Bloque de abajo: los más próximos que no están ya en los destacados.
   proximos: EventoHome[];
   topCats: [string, number][];
 };
 
+// Bloque de abajo.
 const CANTIDAD = 6;
 
 const porFecha = (a: EventoAgrupado, b: EventoAgrupado) => {
@@ -40,8 +43,8 @@ export function resumenHome(rows: Ticket[], curaduria: Destacado[] = []): Resume
   const events = buildEvents(rows);
   const totalStock = events.reduce((a, e) => a + e.bookStock, 0);
 
-  // Destacados: los del panel que siguen en el catálogo, en su orden, con los
-  // comprables primero (dentro de cada grupo se respeta el orden del panel).
+  // Elegidos: los del panel que siguen en el catálogo (un elegido que ya pasó
+  // o salió del catálogo no ocupa lugar), en el orden del panel, sin repetir.
   const porClave = new Map(events.map((e) => [claveEvento(e.comp, e.evento), e]));
   const elegidos = [...curaduria]
     .sort((a, b) => a.orden - b.orden)
@@ -49,10 +52,15 @@ export function resumenHome(rows: Ticket[], curaduria: Destacado[] = []): Resume
     .filter((e): e is EventoAgrupado => !!e);
   const unicos = Array.from(new Set(elegidos)).slice(0, MAX_DESTACADOS);
   const curados = unicos.length > 0;
-  const destacados = curados
-    ? [...unicos.filter((e) => e.bookable > 0), ...unicos.filter((e) => e.bookable === 0)]
-    : // Sin curaduría (o con todos fuera del catálogo): los comprables más próximos.
-      events.filter((e) => e.bookable > 0).sort(porFecha).slice(0, CANTIDAD);
+  // Los lugares libres se completan con los comprables más próximos que no
+  // están ya entre los elegidos.
+  const yaElegidos = new Set(unicos);
+  const libres = Math.max(0, LUGARES_DESTACADOS - unicos.length);
+  const automaticos = events
+    .filter((e) => e.bookable > 0 && !yaElegidos.has(e))
+    .sort(porFecha)
+    .slice(0, libres);
+  const destacados = [...unicos, ...automaticos];
 
   // Próximos: los más cercanos por fecha, tengan stock o vayan a consulta, sin
   // repetir los que ya se ven arriba.
