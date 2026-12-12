@@ -596,7 +596,7 @@ export function mockApplyAction(
     case "pago":
     case "proveedor":
     case "cerrar": {
-      // Espejo de la API (TKT-21): en orden, solo el siguiente / el último.
+      // Espejo de la API: las reglas de lib/etapas.ts (TKT-21, TKT-31).
       const bloqueo = motivoBloqueo(op, action.action, action.done);
       if (bloqueo) return { ok: false, status: 409, error: bloqueo };
       const { at, por } = COLUMNA_HITO[action.action];

@@ -45,8 +45,8 @@ export function motivoNoEliminar(op: OpCorregible): string | null {
   if (op.tipo !== "operacion") return "Solo se eliminan ventas cargadas desde el panel";
   if (op.status !== "cancelada") return "Cancelala primero: solo se eliminan ventas canceladas";
   if (op.pago_informado_at || op.pago_confirmado_at) return "Tiene un pago registrado: no se puede eliminar";
-  if (op.pago_proveedor_at) return "Ya se le pagó al proveedor: no se puede eliminar";
-  if (op.entrada_recibida_at) return "Ya tiene la entrada: no se puede eliminar";
+  if (op.pago_proveedor_at) return errorDeEliminar("proveedor_pago");
+  if (op.entrada_recibida_at) return errorDeEliminar("con_entrada");
   if (op.cerrada_at) return "Ya se entregó: no se puede eliminar";
   if (op.reembolso_at || op.reembolsado_at) return "Tiene un reembolso: no se puede eliminar";
   // Con stock tomado (al cancelar falló la devolución) sí: eliminar_venta lo
@@ -149,10 +149,12 @@ export function errorDeEliminar(codigo: string): string {
       return "Cancelala primero: solo se eliminan ventas canceladas";
     case "con_pago":
       return "Tiene un pago registrado: no se puede eliminar";
+    // Con stock propio estos pasos se marcan antes de que pague el cliente
+    // (TKT-31): si fue por error, hay una salida.
     case "proveedor_pago":
-      return "Ya se le pagó al proveedor: no se puede eliminar";
+      return "Tiene marcado «Pago al proveedor»: si fue un error, reabrila, desmarcalo y volvé a cancelarla";
     case "con_entrada":
-      return "Ya tiene la entrada: no se puede eliminar";
+      return "Tiene marcada «Entrada del proveedor»: si fue un error, reabrila, desmarcala y volvé a cancelarla";
     case "entregada":
       return "Ya se entregó: no se puede eliminar";
     case "reembolso":

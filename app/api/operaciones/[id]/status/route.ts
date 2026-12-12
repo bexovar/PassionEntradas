@@ -24,9 +24,9 @@ import {
 
 
 // PATCH /api/operaciones/[id]/status — aplica una acción sobre la operación.
-// Los pasos van EN ORDEN (TKT-21, lib/etapas.ts): solo se marca el siguiente
-// y solo se desmarca el último. Cancelar/reabrir manejan el enum. Solo admin;
-// service role.
+// Los pasos del cliente van EN ORDEN (TKT-21, lib/etapas.ts); los del
+// proveedor se marcan sin orden y sin esperar el pago del cliente (TKT-31).
+// Cancelar/reabrir manejan el enum. Solo admin; service role.
 //
 // Body: { action: "informar"|"pago"|"proveedor"|"entrada"|"cerrar", done: boolean }
 //     | { action: "reembolso"|"reembolsado", done: boolean }
@@ -154,9 +154,9 @@ export async function PATCH(
     case "pago":
     case "proveedor":
     case "cerrar": {
-      // En orden (TKT-21): solo el paso siguiente se marca y solo el último
-      // se desmarca. Con los cuatro hechos, lo único que se puede tocar es la
-      // entrega (reabrir), como antes.
+      // Las reglas de cada paso están en lib/etapas.ts (TKT-21, TKT-31): el
+      // eje del cliente en orden, el del proveedor libre. Con los cuatro
+      // hechos, lo único que se puede tocar es la entrega (reabrir), como antes.
       const hito: Hito = action.action;
       const bloqueo = motivoBloqueo(current as OpEtapa, hito, action.done);
       if (bloqueo) return rechazo(bloqueo);

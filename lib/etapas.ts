@@ -8,9 +8,17 @@
 //   → entrada del proveedor → entrega al cliente
 //
 // Así una operación vieja, con los hitos marcados en otro orden (el modelo
-// anterior no tenía orden), cae sola en lo que le falta hacer. El orden se
-// impone al marcar: solo se puede marcar el paso siguiente y desmarcar el
-// último (`puedeMarcar` / `puedeDesmarcar`, que usan la API y el panel).
+// anterior no tenía orden), cae sola en lo que le falta hacer.
+//
+// Al marcar hay dos ejes (TKT-31):
+//   - el del cliente (pago informado → pago verificado → entregada), en orden;
+//   - el del proveedor (pago al proveedor, entrada del proveedor), sin orden
+//     entre ellos y sin esperar el pago del cliente: con stock propio el
+//     proveedor ya está pago y la entrada ya está en mano antes de que el
+//     cliente pague.
+// La entrega al cliente pide los dos ejes completos. Un paso se desmarca
+// mientras no haya marcado otro que dependa de él (`puedeMarcar` /
+// `puedeDesmarcar`, que usan la API y el panel).
 //
 // "A cotizar" (la primera de las ocho) no es una operación: es una consulta
 // sin precio (ver lib/cotizaciones.ts). El panel la cuenta desde ahí.
@@ -30,8 +38,9 @@ export type Etapa =
   | "reembolsado"
   | "cancelada";
 
-// Los pasos que se marcan, en orden. "informar" es opcional: el admin puede
-// verificar el pago en el banco sin que el cliente haya avisado.
+// Los pasos que se marcan, en el orden de la operación (así los muestra el
+// panel). "informar" es opcional: el admin puede verificar el pago en el banco
+// sin que el cliente haya avisado.
 export type Hito = "informar" | "pago" | "proveedor" | "entrada" | "cerrar";
 export const SECUENCIA: Hito[] = ["informar", "pago", "proveedor", "entrada", "cerrar"];
 
@@ -43,13 +52,24 @@ export const COLUMNA_HITO: Record<Hito, { at: keyof OpEtapa; por: string }> = {
   cerrar: { at: "cerrada_at", por: "cerrada_por" },
 };
 
-// Lo que pide cada paso antes de poder marcarse (los obligatorios de antes).
+// Lo que pide cada paso antes de poder marcarse. Los del proveedor no piden
+// nada (TKT-31): se marcan en cualquier orden y aunque el cliente no pagó.
 const REQUIERE: Record<Hito, Hito[]> = {
   informar: [],
   pago: [],
-  proveedor: ["pago"],
-  entrada: ["pago", "proveedor"],
+  proveedor: [],
+  entrada: [],
   cerrar: ["pago", "proveedor", "entrada"],
+};
+
+// Lo que impide desmarcar un paso mientras esté marcado: lo que depende de él.
+// "Pago informado" queda atado al pago verificado, como al marcarlo.
+const BLOQUEA_DESMARCAR: Record<Hito, Hito[]> = {
+  informar: ["pago", "cerrar"],
+  pago: ["cerrar"],
+  proveedor: ["cerrar"],
+  entrada: ["cerrar"],
+  cerrar: [],
 };
 
 /** Horas que tiene el cliente para pagar desde que se le pide el pago. */
@@ -96,7 +116,7 @@ function quieta(op: OpEtapa): boolean {
   return op.status === "cancelada" || !!op.reembolso_at;
 }
 
-/** ¿Se puede marcar este paso ahora? Solo el siguiente (lo anterior hecho). */
+/** ¿Se puede marcar este paso ahora? Con lo que pide ya hecho (REQUIERE). */
 export function puedeMarcar(op: OpEtapa, h: Hito): boolean {
   if (quieta(op) || hecho(op, h)) return false;
   // Un pedido de la tienda arranca por la confirmación: es la que le pide el
@@ -108,11 +128,15 @@ export function puedeMarcar(op: OpEtapa, h: Hito): boolean {
   return REQUIERE[h].every((r) => hecho(op, r));
 }
 
-/** ¿Se puede desmarcar? Solo el último hecho (nada después marcado). */
+/** El paso marcado que impide desmarcar `h` (undefined: nada lo impide). */
+function bloqueaDesmarcar(op: OpEtapa, h: Hito): Hito | undefined {
+  return BLOQUEA_DESMARCAR[h].find((d) => hecho(op, d));
+}
+
+/** ¿Se puede desmarcar? Mientras nada marcado dependa de él. */
 export function puedeDesmarcar(op: OpEtapa, h: Hito): boolean {
   if (quieta(op) || !hecho(op, h)) return false;
-  const despues = SECUENCIA.slice(SECUENCIA.indexOf(h) + 1);
-  return !despues.some((d) => hecho(op, d));
+  return !bloqueaDesmarcar(op, h);
 }
 
 /** Por qué no se puede tocar un paso (para el panel y el 409 de la API). */
@@ -127,8 +151,8 @@ export function motivoBloqueo(op: OpEtapa, h: Hito, done: boolean): string | nul
     return falta ? `Primero marcá «${NOMBRE_PASO[falta]}»` : null;
   }
   if (!hecho(op, h)) return `«${NOMBRE_PASO[h]}» no está marcado`;
-  const despues = SECUENCIA.slice(SECUENCIA.indexOf(h) + 1).find((d) => hecho(op, d));
-  return despues ? `Primero desmarcá «${NOMBRE_PASO[despues]}»` : null;
+  const bloquea = bloqueaDesmarcar(op, h);
+  return bloquea ? `Primero desmarcá «${NOMBRE_PASO[bloquea]}»` : null;
 }
 
 /** El paso que hace avanzar la etapa (el que el panel destaca). */

@@ -276,8 +276,13 @@ export function necesitaConfirmar(op: ParaConfirmar): boolean {
 // confirmar es pedirle el pago) → pago informado (tocó "Ya pagué") → pago
 // recibido → entregada; y el reembolso si no se consiguió la entrada.
 // Los pasos con el proveedor no se ven (TKT-18: solo los que le hablan a él).
-// "Pedido confirmado" queda para las viejas: confirmadas antes de que
-// confirmar pidiera el pago, y sin la entrada todavía.
+// "Pedido confirmado" queda para las que nadie le pidió el pago todavía (las
+// viejas, confirmadas antes de que confirmar pidiera el pago, y las cargas del
+// staff hasta que tocan "Pedir el pago").
+// TKT-31: la entrada del proveedor ya no lo pasa a "Para pagar" (era el flujo
+// de antes de TKT-21). Con stock propio la entrada se marca antes de que el
+// cliente pague, y eso no tiene que cambiar lo que ve ni mandarle un aviso:
+// "Para pagar" sale solo de que se le pidió el pago.
 export function estadoPublicoDe(op: HitosPublicos): EstadoPublico {
   if (op.status === "cancelada") return "cancelada";
   if (op.reembolsado_at) return "reembolsado";
@@ -286,7 +291,7 @@ export function estadoPublicoDe(op: HitosPublicos): EstadoPublico {
   if (op.pago_confirmado_at) return "pago_recibido";
   if (op.pago_informado_at) return "pago_informado";
   if (necesitaConfirmar(op)) return "pedido_recibido";
-  if (op.pago_pedido_at || op.entrada_recibida_at) return "listo_para_pagar";
+  if (op.pago_pedido_at) return "listo_para_pagar";
   return "pedido_confirmado";
 }
 

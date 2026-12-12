@@ -64,7 +64,9 @@ describe("motivoNoEliminar (TKT-32)", () => {
     expect(motivoNoEliminar({ ...cancelada, pago_informado_at: x })).toMatch(/pago/);
     expect(motivoNoEliminar({ ...cancelada, pago_confirmado_at: x })).toMatch(/pago/);
     expect(motivoNoEliminar({ ...cancelada, pago_proveedor_at: x })).toMatch(/proveedor/);
-    expect(motivoNoEliminar({ ...cancelada, entrada_recibida_at: x })).toMatch(/entrada/);
+    expect(motivoNoEliminar({ ...cancelada, entrada_recibida_at: x })).toMatch(/Entrada del proveedor/);
+    // Dicen cómo salir: con stock propio se marcan antes del pago (TKT-31).
+    expect(motivoNoEliminar({ ...cancelada, pago_proveedor_at: x })).toMatch(/reabrila, desmarcalo/);
     expect(motivoNoEliminar({ ...cancelada, cerrada_at: x })).toMatch(/entregó/);
     expect(motivoNoEliminar({ ...cancelada, reembolso_at: x })).toMatch(/reembolso/);
   });
@@ -303,5 +305,29 @@ describe("corregir y eliminar en la base demo (espejo de la migración 0061)", (
     const op = venta(1);
     expect(mockEliminarVenta(op.id, actividadEliminacion(op.id, op as never, null))).toEqual({ error: "no_cancelada" });
     expect(mockListOps().some((x) => x.id === op.id)).toBe(true);
+  });
+
+  it("stock propio (TKT-31): proveedor pago antes que el cliente → solo comisión; para eliminar, reabrir y desmarcar", () => {
+    const op = venta(2);
+    // Esperando pago y ya se marca el pago al proveedor y la entrada.
+    expect(mockApplyAction(op.id, { action: "proveedor", done: true })).toMatchObject({ ok: true });
+    expect(mockApplyAction(op.id, { action: "entrada", done: true })).toMatchObject({ ok: true });
+    const o = () => mockListOps().find((x) => x.id === op.id)!;
+    expect(o().pago_confirmado_at).toBeFalsy();
+    // Corregir: el costo no (2000 − 200 = 1800 se le pagó), la comisión sí.
+    expect(mockCorregirVenta(op.id, { cantidad: 3 })).toEqual({ error: "proveedor_pago" });
+    expect(mockCorregirVenta(op.id, { monto: 2400, fee: 400 })).toEqual({ error: "proveedor_pago" });
+    expect(mockCorregirVenta(op.id, { monto: 2200, fee: 400 })).toMatchObject({ despues: { monto: 2200, fee: 400 } });
+    // Cancelada con el paso marcado: no se elimina, y el mensaje dice cómo.
+    mockApplyAction(op.id, { action: "cancelar" });
+    const r = mockEliminarVenta(op.id, actividadEliminacion(op.id, o() as never, null));
+    expect(r).toEqual({ error: "proveedor_pago" });
+    expect(errorDeEliminar("proveedor_pago")).toMatch(/reabrila/);
+    // Reabrir, desmarcar los dos pasos, cancelar y eliminar.
+    expect(mockApplyAction(op.id, { action: "reabrir" })).toMatchObject({ ok: true });
+    expect(mockApplyAction(op.id, { action: "entrada", done: false })).toMatchObject({ ok: true });
+    expect(mockApplyAction(op.id, { action: "proveedor", done: false })).toMatchObject({ ok: true });
+    mockApplyAction(op.id, { action: "cancelar" });
+    expect(mockEliminarVenta(op.id, actividadEliminacion(op.id, o() as never, null))).toEqual({ ok: true });
   });
 });

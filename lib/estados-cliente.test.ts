@@ -91,6 +91,50 @@ describe("TKT-18: después de 'Ya pagué' la pantalla cambia", () => {
   });
 });
 
+describe("TKT-31: stock propio, los pasos con el proveedor antes del pago del cliente", () => {
+  const nueva = (tipo: "pedido" | "operacion") =>
+    mockCreateOp({
+      evento: "Adiós Apache",
+      comprador_alias: null,
+      vendedor_alias: null,
+      monto: 100,
+      fee: 0,
+      ticket_id: null,
+      fecha_evento: null,
+      notas: null,
+      cuenta_debitar: null,
+      tipo,
+      cliente_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    });
+
+  it("en 'Esperando pago' se marcan, y el cliente sigue viendo lo mismo", () => {
+    const creada = nueva("pedido");
+    expect(mockApplyAction(creada.id, { action: "confirmar" }).ok).toBe(true);
+    expect(etapaDe(creada)).toBe("esperando_pago");
+    const antes = { ...creada };
+    expect(mockApplyAction(creada.id, { action: "entrada", done: true }).ok).toBe(true);
+    expect(mockApplyAction(creada.id, { action: "proveedor", done: true }).ok).toBe(true);
+    expect(etapaDe(creada)).toBe("esperando_pago");
+    expect(estadoPublicoDe(creada)).toBe(estadoPublicoDe(antes));
+    expect(estadoPublicoDe(creada)).toBe("listo_para_pagar");
+    expect(avisoDeCambio(antes, creada)).toBeNull();
+    // La entrega al cliente sigue esperando su pago.
+    expect(mockApplyAction(creada.id, { action: "cerrar", done: true })).toMatchObject({ ok: false, status: 409 });
+    // Con el pago verificado, lista para enviar.
+    expect(mockApplyAction(creada.id, { action: "pago", done: true }).ok).toBe(true);
+    expect(etapaDe(creada)).toBe("listo_para_enviar");
+  });
+
+  it("una carga del staff sin pago pedido no pasa a 'Para pagar' por tener la entrada", () => {
+    const creada = nueva("operacion");
+    const antes = { ...creada };
+    expect(estadoPublicoDe(antes)).toBe("pedido_confirmado");
+    expect(mockApplyAction(creada.id, { action: "entrada", done: true }).ok).toBe(true);
+    expect(estadoPublicoDe(creada)).toBe("pedido_confirmado");
+    expect(avisoDeCambio(antes, creada)).toBeNull();
+  });
+});
+
 describe("TKT-18: el reembolso existe y se ve", () => {
   it("pendiente y hecho, sin pasos de por medio", () => {
     const pendiente = op({ pago_confirmado_at: "x", reembolso_at: "x" });
