@@ -33,6 +33,7 @@ import {
   semaforoDe,
   sePuedeFacturar,
   totalItem,
+  type Moneda,
   type OperacionItem,
   type Operacion,
   type StatusAction,
@@ -41,6 +42,13 @@ import FacturaModal from "./FacturaModal";
 import { fechaDia } from "@/lib/fechas";
 import AvisosAlCliente from "./AvisosAlCliente";
 import HistorialOperacion from "./HistorialOperacion";
+import {
+  formDeImportes,
+  importesDeForm,
+  motivoNoEditarImportes,
+  motivoNoEliminar,
+  type ImportesForm,
+} from "@/lib/corregir-venta";
 
 type Props = {
   op: Operacion;
@@ -60,9 +68,11 @@ type Props = {
   onAction?: (op: Operacion, action: StatusAction, okMsg: string) => void;
   onUpdate?: (
     op: Operacion,
-    patch: Partial<Pick<Operacion, "notas" | "fecha_evento">>,
+    patch: Partial<Pick<Operacion, "notas" | "fecha_evento" | "monto" | "fee" | "cantidad" | "moneda">>,
     okMsg: string
   ) => void;
+  // Elimina una venta manual cancelada (TKT-32). Sin esto no hay botón.
+  onDelete?: (op: Operacion) => void;
   onCopied: (text: string) => void;
 };
 
@@ -108,6 +118,7 @@ export default function OperacionCard({
   defaultOpen = false,
   onAction,
   onUpdate,
+  onDelete,
   onCopied,
   prioridad = null,
 }: Props) {
@@ -138,6 +149,15 @@ export default function OperacionCard({
   const [editingNotas, setEditingNotas] = useState(false);
   const [notasDraft, setNotasDraft] = useState(op.notas ?? "");
   const [facturaAbierta, setFacturaAbierta] = useState(false);
+  // Corregir una venta cargada con error (TKT-32): importes por entrada,
+  // como en el alta. Las reglas viven en lib/corregir-venta (la API las
+  // vuelve a chequear con el stock y las facturas).
+  const [editingImportes, setEditingImportes] = useState(false);
+  const [importesDraft, setImportesDraft] = useState<ImportesForm>(() => formDeImportes(op));
+  const puedeEditarImportes =
+    !readOnly && !!onUpdate && items.length === 0 && motivoNoEditarImportes(op) === null;
+  const puedeEliminar = !readOnly && !!onDelete && motivoNoEliminar(op) === null;
+  const importesNuevos = editingImportes ? importesDeForm(importesDraft) : null;
 
   async function copy(text: string, label: string) {
     try {
@@ -363,6 +383,104 @@ export default function OperacionCard({
                 </span>
               )}
             </div>
+
+            {/* Corregir importes cargados con error (TKT-32). */}
+            {puedeEditarImportes && !editingImportes && (
+              <div className="mt-2 flex justify-end">
+                <button
+                  onClick={() => {
+                    setImportesDraft(formDeImportes(op));
+                    setEditingImportes(true);
+                  }}
+                  disabled={busy}
+                  className="rounded-lg border border-line bg-white px-2.5 py-1 text-xs font-medium text-[#4A4E5E] transition-colors hover:bg-canvas disabled:opacity-60"
+                >
+                  Corregir precio o cantidad
+                </button>
+              </div>
+            )}
+            {puedeEditarImportes && editingImportes && (
+              // Edición a medio hacer: el refresco automático espera.
+              <div className="mt-3 space-y-2 rounded-xl bg-canvas px-3 py-2.5 text-xs" data-editando="">
+                <p className="font-semibold text-ink">Corregir la venta</p>
+                {op.pago_proveedor_at && (
+                  <p className="text-muted">Ya se le pagó al proveedor: solo se puede cambiar la comisión.</p>
+                )}
+                <div className="grid grid-cols-4 gap-2">
+                  {(
+                    [
+                      ["cantidad", "Cantidad", "1"],
+                      ["costo", `Costo c/u (${importesDraft.moneda})`, "0.01"],
+                      ["comision", `Comisión c/u (${importesDraft.moneda})`, "0.01"],
+                    ] as const
+                  ).map(([campo, label, step]) => (
+                    <label key={campo} className="block">
+                      <span className="mb-1 block text-[11px] font-medium text-muted">{label}</span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min={campo === "cantidad" ? 1 : 0}
+                        max={campo === "cantidad" ? 100 : undefined}
+                        step={step}
+                        // Proveedor pago: el costo y la cantidad ya se le pagaron así.
+                        disabled={!!op.pago_proveedor_at && campo !== "comision"}
+                        value={importesDraft[campo]}
+                        onChange={(e) => setImportesDraft((d) => ({ ...d, [campo]: e.target.value }))}
+                        className="w-full rounded-lg border border-line bg-white px-2.5 py-1.5 text-xs tabular-nums outline-none focus:border-brand disabled:opacity-60"
+                      />
+                    </label>
+                  ))}
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] font-medium text-muted">Moneda</span>
+                    <select
+                      value={importesDraft.moneda}
+                      disabled={!!op.pago_proveedor_at}
+                      onChange={(e) => setImportesDraft((d) => ({ ...d, moneda: e.target.value as Moneda }))}
+                      className="w-full rounded-lg border border-line bg-white px-2 py-1.5 text-xs outline-none focus:border-brand disabled:opacity-60"
+                    >
+                      <option value="USD">USD</option>
+                      <option value="ARS">ARS</option>
+                    </select>
+                  </label>
+                </div>
+                <p className={importesNuevos && !importesNuevos.ok ? "text-estado-cancelada" : "text-[#4A4E5E]"}>
+                  {importesNuevos && importesNuevos.ok ? (
+                    <>
+                      Total{" "}
+                      <span className="font-semibold tabular-nums">
+                        {formatMonto(importesNuevos.importes.monto, importesNuevos.importes.moneda)}
+                      </span>
+                      {" · "}comisión{" "}
+                      <span className="font-semibold tabular-nums">
+                        {formatMonto(importesNuevos.importes.fee, importesNuevos.importes.moneda)}
+                      </span>
+                      <span className="text-muted"> (antes {formatMonto(op.monto, op.moneda)})</span>
+                    </>
+                  ) : importesNuevos && !importesNuevos.ok ? (
+                    importesNuevos.error
+                  ) : null}
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => {
+                      if (!importesNuevos || !importesNuevos.ok) return;
+                      onUpdate?.(op, importesNuevos.importes, "Venta corregida");
+                      setEditingImportes(false);
+                    }}
+                    disabled={busy || !importesNuevos?.ok}
+                    className="rounded-lg bg-ink px-3 py-1.5 font-semibold text-white disabled:opacity-60"
+                  >
+                    Guardar
+                  </button>
+                  <button
+                    onClick={() => setEditingImportes(false)}
+                    className="rounded-lg px-3 py-1.5 font-medium text-[#6A6E7E] hover:bg-white"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Lo que se le avisó al cliente y si el email salió. */}
             {(op.cliente_id || op.cliente_email) && <AvisosAlCliente opId={op.id} version={op.updated_at} />}
@@ -650,6 +768,24 @@ export default function OperacionCard({
               </button>
             )}
 
+            {/* Venta manual cancelada y sin plata ni stock de por medio: se
+                puede eliminar para cargarla de nuevo bien (TKT-32). */}
+            {puedeEliminar && (
+              <ConfirmarBoton
+                onConfirm={() => onDelete?.(op)}
+                disabled={busy}
+                pregunta="¿Eliminarla? No se puede deshacer"
+                si="Sí, eliminar"
+                title="Queda registrada en Actividad"
+                className="ml-auto rounded-lg border border-estado-cancelada px-3 py-1.5 text-xs font-semibold text-estado-cancelada transition-colors hover:bg-estado-cancelada/5 disabled:opacity-60"
+                armadoClassName="ml-auto flex flex-wrap items-center justify-end gap-2"
+                preguntaClassName="text-xs font-semibold text-ink"
+                siClassName="rounded-lg bg-estado-cancelada px-3 py-1.5 text-xs font-semibold text-white"
+                noClassName="rounded-lg border border-line px-3 py-1.5 text-xs font-medium text-[#4A4E5E]"
+              >
+                Eliminar
+              </ConfirmarBoton>
+            )}
             {!readOnly &&
               (cancelada ? (
                 <ConfirmarBoton
@@ -657,8 +793,8 @@ export default function OperacionCard({
                   disabled={busy}
                   pregunta="¿Reabrir?"
                   si="Sí, reabrir"
-                  className="ml-auto rounded-lg border border-brand px-3 py-1.5 text-xs font-semibold text-brand transition-colors hover:bg-brand/5 disabled:opacity-60"
-                  armadoClassName="ml-auto flex flex-wrap items-center gap-2"
+                  className={`${puedeEliminar ? "" : "ml-auto "}rounded-lg border border-brand px-3 py-1.5 text-xs font-semibold text-brand transition-colors hover:bg-brand/5 disabled:opacity-60`}
+                  armadoClassName={`${puedeEliminar ? "" : "ml-auto "}flex flex-wrap items-center gap-2`}
                   preguntaClassName="text-xs font-semibold text-ink"
                   siClassName="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white"
                   noClassName="rounded-lg border border-line px-3 py-1.5 text-xs font-medium text-[#4A4E5E]"

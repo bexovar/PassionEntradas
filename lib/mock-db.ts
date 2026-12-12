@@ -41,7 +41,10 @@ import type { Factura, FacturaDatos } from "@/lib/factura";
 import { generarPassword, type SolicitudAcceso, type SolicitudInput } from "@/lib/acceso";
 import { MOCK_TICKETS } from "@/lib/mock-tickets";
 import type { AvisoGuardado, NuevoAviso } from "@/lib/avisos";
-import type { Actividad } from "@/lib/actividad";
+// Valor (no solo tipo): ciclo con lib/actividad, pero se usa dentro de
+// funciones, nunca al cargar el módulo.
+import { filaDeActividad, type Actividad, type NuevaActividad } from "@/lib/actividad";
+import { codigoNoCorregir, codigoNoEliminar, type Importes } from "@/lib/corregir-venta";
 import type { DatosTarjeta, TarjetaCarrusel } from "@/lib/carrusel";
 import type { DatosDestacado, Destacado } from "@/lib/destacados";
 import { COLUMNA_HITO, motivoBloqueo, puedePedirPago, puedePedirReembolso } from "@/lib/etapas";
@@ -715,6 +718,70 @@ export function mockUpdateOp(
   if ("fecha_evento" in patch) op.fecha_evento = patch.fecha_evento ?? null;
   op.updated_at = new Date().toISOString();
   return { ok: true, op };
+}
+
+// Espejo de corregir_venta (migración 0061): mismas reglas y, si cambia la
+// cantidad de una venta que ya tomó stock, devolver, guardar y volver a tomar.
+export function mockCorregirVenta(
+  id: string,
+  patch: Partial<Importes>
+):
+  | { antes: Importes; despues: Importes; lineas: LineaDescontada[] | null }
+  | { error: string }
+  | null {
+  const op = db().ops.find((o) => o.id === id) as (Operacion & { stock_descontado?: LineaDescontada[] }) | undefined;
+  if (!op) return null;
+  const antes: Importes = { cantidad: op.cantidad, monto: Number(op.monto), fee: Number(op.fee), moneda: op.moneda };
+  const despues: Importes = {
+    cantidad: patch.cantidad ?? antes.cantidad,
+    monto: patch.monto ?? antes.monto,
+    fee: patch.fee ?? antes.fee,
+    moneda: patch.moneda ?? antes.moneda,
+  };
+  const codigo = codigoNoCorregir(op, mockListItems(id).length, despues);
+  if (codigo) return { error: codigo };
+  const retoma = despues.cantidad !== antes.cantidad && (op.stock_descontado ?? []).length > 0;
+  if (retoma) mockStockOperacion(op, false);
+  Object.assign(op, despues, { updated_at: new Date().toISOString() });
+  const lineas = retoma ? (mockStockOperacion(op, true), op.stock_descontado ?? []) : null;
+  return { antes, despues, lineas };
+}
+
+// Espejo de eliminar_venta (migración 0061): reglas, devolver el stock si
+// quedó tomado, la copia completa en Actividad y el borrado.
+export function mockEliminarVenta(id: string, registro: NuevaActividad): { ok: true } | { error: string } | null {
+  const d = db();
+  const op = d.ops.find((o) => o.id === id) as (Operacion & { stock_descontado?: LineaDescontada[] }) | undefined;
+  if (!op) return null;
+  const codigo = codigoNoEliminar(op, !!mockFacturaDeOperacion(id));
+  if (codigo) return { error: codigo };
+  if ((op.stock_descontado ?? []).length > 0) mockStockOperacion(op, false);
+  const fila = filaDeActividad(registro);
+  mockRegistrarActividad({
+    ...fila,
+    accion: "operacion.eliminar",
+    entidad: "operacion",
+    entidad_id: id,
+    codigo: op.code,
+    detalle: { ...fila.detalle, operacion: { ...op }, items: d.items.filter((x) => x.operacion_id === id) },
+  });
+  mockDeleteOp(id);
+  return { ok: true };
+}
+
+// Espejo del DELETE de la API (TKT-32): borra la operación y lo que cuelga
+// de ella (en la base, ON DELETE CASCADE; las consultas quedan sin vínculo).
+// Las reglas de cuándo se puede las chequea la ruta antes de llamar.
+export function mockDeleteOp(id: string): boolean {
+  const d = db();
+  const i = d.ops.findIndex((o) => o.id === id);
+  if (i < 0) return false;
+  d.ops.splice(i, 1);
+  d.items = d.items.filter((x) => x.operacion_id !== id);
+  d.facturas = d.facturas.filter((f) => f.operacion_id !== id);
+  d.avisos = d.avisos.filter((a) => a.operacion_id !== id);
+  for (const c of d.consultas) if (c.operacion_id === id) c.operacion_id = null;
+  return true;
 }
 
 // ---- tickets manuales ------------------------------------------------------------

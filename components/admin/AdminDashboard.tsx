@@ -434,10 +434,11 @@ export default function AdminDashboard({
     });
   }
 
-  // Edición de datos internos (notas / fecha) vía PATCH /api/operaciones/[id].
+  // Edición de datos internos (notas / fecha) y de los importes de una venta
+  // cargada con error (TKT-32) vía PATCH /api/operaciones/[id].
   async function updateOp(
     op: Operacion,
-    patch: Partial<Pick<Operacion, "notas" | "fecha_evento">>,
+    patch: Partial<Pick<Operacion, "notas" | "fecha_evento" | "monto" | "fee" | "cantidad" | "moneda">>,
     okMsg: string
   ) {
     setBusyId(op.id);
@@ -455,13 +456,43 @@ export default function AdminDashboard({
       setOps((prev) =>
         prev.map((o) =>
           o.id === op.id
-            ? { ...o, notas: data.notas, fecha_evento: data.fecha_evento }
+            ? {
+                ...o,
+                notas: data.notas,
+                fecha_evento: data.fecha_evento,
+                monto: data.monto != null ? Number(data.monto) : o.monto,
+                fee: data.fee != null ? Number(data.fee) : o.fee,
+                cantidad: data.cantidad != null ? Number(data.cantidad) : o.cantidad,
+                moneda: data.moneda ?? o.moneda,
+              }
             : o
         )
       );
       push("success", okMsg);
+      // Cambió la cantidad de una venta con stock y no alcanzó (sobreventa).
+      if (data.aviso) push("error", data.aviso);
     } catch {
       push("error", "Error de red al guardar");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  // Elimina una venta manual cancelada (TKT-32). Sale de la lista al toque;
+  // el registro queda en Actividad.
+  async function deleteOp(op: Operacion) {
+    setBusyId(op.id);
+    try {
+      const res = await fetch(`/api/operaciones/${op.id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        push("error", data.error ?? "No se pudo eliminar");
+        return;
+      }
+      setOps((prev) => prev.filter((o) => o.id !== op.id));
+      push("success", `Venta ${op.code} eliminada`);
+    } catch {
+      push("error", "Error de red al eliminar");
     } finally {
       setBusyId(null);
     }
@@ -782,6 +813,7 @@ export default function AdminDashboard({
                 guardando={guardando.has(fila.id)}
                 onAction={applyAction}
                 onUpdate={updateOp}
+                onDelete={deleteOp}
                 onCopied={(m) => push("success", m)}
               />
             )
