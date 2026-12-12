@@ -31,7 +31,10 @@ import type { Factura, FacturaDatos } from "@/lib/factura";
 import { generarPassword, type SolicitudAcceso, type SolicitudInput } from "@/lib/acceso";
 import { MOCK_TICKETS } from "@/lib/mock-tickets";
 import type { AvisoGuardado, NuevoAviso } from "@/lib/avisos";
-import type { Actividad } from "@/lib/actividad";
+// Valor (no solo tipo): ciclo con lib/actividad, pero se usa dentro de
+// funciones, nunca al cargar el módulo.
+import { filaDeActividad, type Actividad, type NuevaActividad } from "@/lib/actividad";
+import { codigoNoCorregir, codigoNoEliminar, type Importes } from "@/lib/corregir-venta";
 import type { DatosTarjeta, TarjetaCarrusel } from "@/lib/carrusel";
 import type { DatosDestacado, Destacado } from "@/lib/destacados";
 import { COLUMNA_HITO, motivoBloqueo, puedePedirPago, puedePedirReembolso } from "@/lib/etapas";
@@ -697,17 +700,63 @@ function mockStockOperacion(op: Operacion, tomar: boolean): string | null {
 
 export function mockUpdateOp(
   id: string,
-  patch: Partial<Pick<Operacion, "notas" | "fecha_evento" | "monto" | "fee" | "cantidad">>
+  patch: Partial<Pick<Operacion, "notas" | "fecha_evento">>
 ): { ok: true; op: Operacion } | { ok: false; status: number; error: string } {
   const op = db().ops.find((o) => o.id === id);
   if (!op) return { ok: false, status: 404, error: "Operación no encontrada" };
   if ("notas" in patch) op.notas = patch.notas ?? null;
   if ("fecha_evento" in patch) op.fecha_evento = patch.fecha_evento ?? null;
-  if (patch.monto != null) op.monto = patch.monto;
-  if (patch.fee != null) op.fee = patch.fee;
-  if (patch.cantidad != null) op.cantidad = patch.cantidad;
   op.updated_at = new Date().toISOString();
   return { ok: true, op };
+}
+
+// Espejo de corregir_venta (migración 0061): mismas reglas y, si cambia la
+// cantidad de una venta que ya tomó stock, devolver, guardar y volver a tomar.
+export function mockCorregirVenta(
+  id: string,
+  patch: Partial<Importes>
+):
+  | { antes: Importes; despues: Importes; lineas: LineaDescontada[] | null }
+  | { error: string }
+  | null {
+  const op = db().ops.find((o) => o.id === id) as (Operacion & { stock_descontado?: LineaDescontada[] }) | undefined;
+  if (!op) return null;
+  const antes: Importes = { cantidad: op.cantidad, monto: Number(op.monto), fee: Number(op.fee), moneda: op.moneda };
+  const despues: Importes = {
+    cantidad: patch.cantidad ?? antes.cantidad,
+    monto: patch.monto ?? antes.monto,
+    fee: patch.fee ?? antes.fee,
+    moneda: patch.moneda ?? antes.moneda,
+  };
+  const codigo = codigoNoCorregir(op, mockListItems(id).length, despues);
+  if (codigo) return { error: codigo };
+  const retoma = despues.cantidad !== antes.cantidad && (op.stock_descontado ?? []).length > 0;
+  if (retoma) mockStockOperacion(op, false);
+  Object.assign(op, despues, { updated_at: new Date().toISOString() });
+  const lineas = retoma ? (mockStockOperacion(op, true), op.stock_descontado ?? []) : null;
+  return { antes, despues, lineas };
+}
+
+// Espejo de eliminar_venta (migración 0061): reglas, devolver el stock si
+// quedó tomado, la copia completa en Actividad y el borrado.
+export function mockEliminarVenta(id: string, registro: NuevaActividad): { ok: true } | { error: string } | null {
+  const d = db();
+  const op = d.ops.find((o) => o.id === id) as (Operacion & { stock_descontado?: LineaDescontada[] }) | undefined;
+  if (!op) return null;
+  const codigo = codigoNoEliminar(op, !!mockFacturaDeOperacion(id));
+  if (codigo) return { error: codigo };
+  if ((op.stock_descontado ?? []).length > 0) mockStockOperacion(op, false);
+  const fila = filaDeActividad(registro);
+  mockRegistrarActividad({
+    ...fila,
+    accion: "operacion.eliminar",
+    entidad: "operacion",
+    entidad_id: id,
+    codigo: op.code,
+    detalle: { ...fila.detalle, operacion: { ...op }, items: d.items.filter((x) => x.operacion_id === id) },
+  });
+  mockDeleteOp(id);
+  return { ok: true };
 }
 
 // Espejo del DELETE de la API (TKT-32): borra la operación y lo que cuelga

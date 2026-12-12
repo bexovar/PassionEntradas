@@ -7,14 +7,18 @@
 // - Solo ventas manuales (tipo "operacion"): los pedidos y las consultas de la
 //   tienda los ve el cliente en su historial y tienen su propio precio
 //   aceptado.
-// - Eliminar: solo canceladas y "limpias" (sin plata ni entrada ni stock de
-//   por medio). Es un borrado real: la copia queda en Actividad.
-// - Editar importes: solo mientras no haya pago informado ni verificado, y no
-//   en canceladas, entregadas ni en reembolso. La cantidad, además, no cambia
-//   si la venta ya tomó stock de la tienda.
+// - Eliminar: solo canceladas y "limpias" (sin plata, entrada ni factura).
+//   Es un borrado real: la copia completa (fila, historial y líneas) queda en
+//   Actividad, en la misma transacción. Si quedó stock tomado, se devuelve.
+// - Editar importes (cantidad, total, comisión y moneda): solo mientras no
+//   haya pago informado ni verificado, y no en canceladas, entregadas ni en
+//   reembolso. Si la venta ya tomó stock y cambia la cantidad, la base
+//   devuelve lo tomado y vuelve a tomar por la cantidad nueva (todo en
+//   corregir_venta, migración 0061). Con el proveedor ya pago, solo la
+//   comisión: el costo, la cantidad y la moneda ya se le pagaron así.
 
 import { totalPrecio, parsePrecio } from "@/lib/precios";
-import { formatMonto, type Moneda, type Operacion } from "@/lib/operaciones";
+import { ERROR_MONEDA, formatMonto, parseMoneda, type Moneda, type Operacion } from "@/lib/operaciones";
 import type { Actor, NuevaActividad } from "@/lib/actividad";
 
 export type OpCorregible = Pick<
@@ -24,6 +28,7 @@ export type OpCorregible = Pick<
   | "monto"
   | "fee"
   | "cantidad"
+  | "moneda"
   | "pago_confirmado_at"
   | "pago_proveedor_at"
   | "entrada_recibida_at"
@@ -35,10 +40,6 @@ export type OpCorregible = Pick<
     stock_descontado?: unknown;
   };
 
-function tomoStock(op: OpCorregible): boolean {
-  return Array.isArray(op.stock_descontado) && op.stock_descontado.length > 0;
-}
-
 /** Motivo por el que NO se puede eliminar, o null si se puede. */
 export function motivoNoEliminar(op: OpCorregible): string | null {
   if (op.tipo !== "operacion") return "Solo se eliminan ventas cargadas desde el panel";
@@ -48,7 +49,8 @@ export function motivoNoEliminar(op: OpCorregible): string | null {
   if (op.entrada_recibida_at) return "Ya tiene la entrada: no se puede eliminar";
   if (op.cerrada_at) return "Ya se entregó: no se puede eliminar";
   if (op.reembolso_at || op.reembolsado_at) return "Tiene un reembolso: no se puede eliminar";
-  if (tomoStock(op)) return "Todavía tiene stock de la tienda tomado: no se puede eliminar";
+  // Con stock tomado (al cancelar falló la devolución) sí: eliminar_venta lo
+  // devuelve antes de borrar.
   return null;
 }
 
@@ -63,29 +65,120 @@ export function motivoNoEditarImportes(op: OpCorregible): string | null {
 }
 
 /**
- * Cambiar la cantidad de una venta que ya tomó stock de la tienda dejaría el
- * stock desfasado (devolver devuelve lo que se tomó). El precio sí se puede.
+ * Con el proveedor ya pago solo se cambia la comisión: el costo total, la
+ * cantidad y la moneda son los que se le pagaron.
  */
-export function motivoNoCambiarCantidad(op: OpCorregible, nueva: number): string | null {
-  if (nueva === Number(op.cantidad)) return null;
-  if (tomoStock(op)) return "Ya tomó stock de la tienda: no se puede cambiar la cantidad, solo el precio";
+export function motivoProveedorPago(op: OpCorregible, final: Importes): string | null {
+  if (!op.pago_proveedor_at) return null;
+  const costoAntes = Math.round((Number(op.monto) - Number(op.fee)) * 100);
+  const costoNuevo = Math.round((final.monto - final.fee) * 100);
+  if (final.cantidad !== Number(op.cantidad) || final.moneda !== op.moneda || costoNuevo !== costoAntes) {
+    return "Ya se le pagó al proveedor: solo se puede cambiar la comisión";
+  }
   return null;
 }
 
-export type ImportesForm = { cantidad: string; costo: string; comision: string };
-export type Importes = { cantidad: number; monto: number; fee: number };
+/**
+ * Misma regla que corregir_venta (migración 0061), con sus mismos códigos:
+ * la usa la base demo. null = se puede.
+ */
+export function codigoNoCorregir(op: OpCorregible, lineas: number, final: Importes): string | null {
+  if (op.tipo !== "operacion") return "no_es_venta";
+  if (op.status === "cancelada") return "cancelada";
+  if (op.cerrada_at) return "entregada";
+  if (op.pago_informado_at || op.pago_confirmado_at) return "con_pago";
+  if (op.reembolso_at || op.reembolsado_at) return "reembolso";
+  if (lineas > 0) return "con_lineas";
+  if (!Number.isInteger(final.cantidad) || final.cantidad < 1 || final.cantidad > 100) return "cantidad";
+  if (!(final.monto > 0)) return "monto";
+  if (final.fee < 0 || final.fee > final.monto) return "comision";
+  if (final.moneda !== "ARS" && final.moneda !== "USD") return "moneda";
+  if (motivoProveedorPago(op, final)) return "proveedor_pago";
+  return null;
+}
+
+/** Misma regla que eliminar_venta (migración 0061), con sus códigos. */
+export function codigoNoEliminar(op: OpCorregible, conFactura: boolean): string | null {
+  if (op.tipo !== "operacion") return "no_es_venta";
+  if (op.status !== "cancelada") return "no_cancelada";
+  if (op.pago_informado_at || op.pago_confirmado_at) return "con_pago";
+  if (op.pago_proveedor_at) return "proveedor_pago";
+  if (op.entrada_recibida_at) return "con_entrada";
+  if (op.cerrada_at) return "entregada";
+  if (op.reembolso_at || op.reembolsado_at) return "reembolso";
+  if (conFactura) return "con_factura";
+  return null;
+}
+
+/** Qué contesta corregir_venta (migración 0061) cuando no se puede. */
+export function errorDeCorregir(codigo: string): string {
+  switch (codigo) {
+    case "no_es_venta":
+      return "Solo se editan ventas cargadas desde el panel";
+    case "cancelada":
+      return "Está cancelada: reabrila para editarla";
+    case "entregada":
+      return "Ya se entregó: no se puede editar";
+    case "con_pago":
+      return "Ya tiene un pago registrado: no se puede editar el precio";
+    case "reembolso":
+      return "Está en reembolso: no se puede editar";
+    case "con_lineas":
+      return "Tiene entradas cargadas por línea: no se puede editar el total";
+    case "proveedor_pago":
+      return "Ya se le pagó al proveedor: solo se puede cambiar la comisión";
+    case "cantidad":
+      return "La cantidad tiene que ser de 1 a 100 entradas";
+    case "monto":
+      return "El monto debe ser mayor a 0";
+    case "comision":
+      return "La comisión no puede ser mayor que el total";
+    case "moneda":
+      return ERROR_MONEDA;
+    default:
+      return "No se pudo corregir la venta";
+  }
+}
+
+/** Qué contesta eliminar_venta (migración 0061) cuando no se puede. */
+export function errorDeEliminar(codigo: string): string {
+  switch (codigo) {
+    case "no_es_venta":
+      return "Solo se eliminan ventas cargadas desde el panel";
+    case "no_cancelada":
+      return "Cancelala primero: solo se eliminan ventas canceladas";
+    case "con_pago":
+      return "Tiene un pago registrado: no se puede eliminar";
+    case "proveedor_pago":
+      return "Ya se le pagó al proveedor: no se puede eliminar";
+    case "con_entrada":
+      return "Ya tiene la entrada: no se puede eliminar";
+    case "entregada":
+      return "Ya se entregó: no se puede eliminar";
+    case "reembolso":
+      return "Tiene un reembolso: no se puede eliminar";
+    case "con_factura":
+      return "Tiene una factura emitida: no se puede eliminar";
+    default:
+      return "No se pudo eliminar la venta";
+  }
+}
+
+export type ImportesForm = { cantidad: string; costo: string; comision: string; moneda: Moneda };
+export type Importes = { cantidad: number; monto: number; fee: number; moneda: Moneda };
 
 /**
  * Valores por entrada para precargar el form de edición. La operación guarda
  * los totales: monto = (costo + comisión) × cantidad y fee = comisión × cantidad.
  */
-export function formDeImportes(op: Pick<Operacion, "monto" | "fee" | "cantidad">): ImportesForm {
+export function formDeImportes(op: Pick<Operacion, "monto" | "fee" | "cantidad" | "moneda">): ImportesForm {
   const cantidad = op.cantidad > 0 ? op.cantidad : 1;
   const redondo = (n: number) => String(Math.round(n * 100) / 100);
   return {
     cantidad: String(cantidad),
     costo: redondo((Number(op.monto) - Number(op.fee)) / cantidad),
     comision: redondo(Number(op.fee) / cantidad),
+    moneda: op.moneda,
   };
 }
 
@@ -105,6 +198,7 @@ export function importesDeForm(
       cantidad,
       monto: totalPrecio(unit.total * cantidad, 0),
       fee: totalPrecio(unit.comision * cantidad, 0),
+      moneda: form.moneda,
     },
   };
 }
@@ -133,6 +227,12 @@ export function parseImportesBody(
     const f = Math.round(Number(body.fee) * 100) / 100;
     if (!Number.isFinite(f) || f < 0) return { ok: false, error: "Comisión inválida" };
     patch.fee = f;
+  }
+  // Sin valor no se toca (parseMoneda pasaría un vacío a USD sin avisar).
+  if (body.moneda != null && body.moneda !== "") {
+    const m = parseMoneda(body.moneda);
+    if (!m) return { ok: false, error: ERROR_MONEDA };
+    patch.moneda = m;
   }
   return { ok: true, patch };
 }

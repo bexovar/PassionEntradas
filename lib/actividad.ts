@@ -106,21 +106,30 @@ export function limpiarDetalle(valor: unknown, profundidad = 0): unknown {
  * Guarda una línea de actividad. Nunca lanza: si falla (tabla sin crear, red),
  * se loguea en la consola del servidor y la acción sigue como si nada.
  */
+/**
+ * La fila de `actividad` tal como se guarda (detalle limpio, textos
+ * recortados). La usa registrarActividad y también quien la inserta dentro de
+ * una función de la base, en la misma transacción que el cambio (TKT-32).
+ */
+export function filaDeActividad(a: NuevaActividad) {
+  return {
+    actor_id: a.actor?.id ?? null,
+    actor_email: a.actor?.email ?? null,
+    actor_nombre: a.actor?.nombre ?? null,
+    actor_rol: a.actor?.rol ?? null,
+    accion: a.accion,
+    entidad: a.entidad ?? null,
+    entidad_id: a.entidad_id ?? null,
+    codigo: a.codigo ?? null,
+    resumen: a.resumen.slice(0, MAX_TEXTO),
+    detalle: (limpiarDetalle(a.detalle ?? {}) ?? {}) as Record<string, unknown>,
+    origen: a.origen ?? (a.actor ? "panel" : "sistema"),
+  };
+}
+
 export async function registrarActividad(admin: SupabaseClient | null, a: NuevaActividad): Promise<void> {
   try {
-    const fila = {
-      actor_id: a.actor?.id ?? null,
-      actor_email: a.actor?.email ?? null,
-      actor_nombre: a.actor?.nombre ?? null,
-      actor_rol: a.actor?.rol ?? null,
-      accion: a.accion,
-      entidad: a.entidad ?? null,
-      entidad_id: a.entidad_id ?? null,
-      codigo: a.codigo ?? null,
-      resumen: a.resumen.slice(0, MAX_TEXTO),
-      detalle: (limpiarDetalle(a.detalle ?? {}) ?? {}) as Record<string, unknown>,
-      origen: a.origen ?? (a.actor ? "panel" : "sistema"),
-    };
+    const fila = filaDeActividad(a);
     if (isMock() || !admin) {
       mockRegistrarActividad(fila);
       return;

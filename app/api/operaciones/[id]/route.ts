@@ -3,29 +3,29 @@ import { createServerSupabase, createAdminSupabase } from "@/lib/supabase/server
 import { getRol } from "@/lib/auth";
 import {
   isMock,
-  mockDeleteOp,
-  mockFacturaDeOperacion,
-  mockListItems,
+  mockCorregirVenta,
+  mockEliminarVenta,
   mockListOps,
   mockUpdateOp,
 } from "@/lib/mock-db";
+import { refrescarTienda } from "@/lib/refrescar-tienda";
+import { avisoDeSobreventa, type LineaDescontada } from "@/lib/stock";
 import { formatFecha, formatMonto, type Moneda } from "@/lib/operaciones";
-import { actorDe, actorDemo, registrarActividad, type Actor, type NuevaActividad } from "@/lib/actividad";
+import {
+  actorDe,
+  actorDemo,
+  filaDeActividad,
+  registrarActividad,
+  type Actor,
+  type NuevaActividad,
+} from "@/lib/actividad";
 import {
   actividadEliminacion,
-  errorDeImportes,
-  motivoNoCambiarCantidad,
-  motivoNoEditarImportes,
-  motivoNoEliminar,
+  errorDeCorregir,
+  errorDeEliminar,
   parseImportesBody,
-  type Importes,
-  type OpCorregible,
   type VentaEliminada,
 } from "@/lib/corregir-venta";
-
-// Columnas que deciden si una venta se puede corregir (lib/corregir-venta).
-const COLUMNAS_CORREGIR =
-  "tipo, status, monto, fee, cantidad, moneda, pago_confirmado_at, pago_proveedor_at, entrada_recibida_at, cerrada_at, pago_informado_at, reembolso_at, reembolsado_at, stock_descontado";
 
 // Solo el administrador corrige operaciones. Devuelve el actor (para el
 // registro de actividad) o la respuesta de error.
@@ -57,6 +57,7 @@ type Patch = {
   monto?: number;
   fee?: number;
   cantidad?: number;
+  moneda?: Moneda;
 };
 
 // PATCH /api/operaciones/[id] — edita datos internos de la operación (notas
@@ -105,6 +106,15 @@ export async function PATCH(
     return NextResponse.json({ error: "Nada para actualizar" }, { status: 400 });
   }
 
+  // Notas y fecha van por un UPDATE común; los importes, por corregir_venta.
+  const internos: Patch = {};
+  if ("notas" in patch) internos.notas = patch.notas;
+  if ("fecha_evento" in patch) internos.fecha_evento = patch.fecha_evento;
+  const tocaInternos = Object.keys(internos).length > 0;
+  // Aviso de sobreventa si al cambiar la cantidad no alcanzó el stock.
+  let aviso: string | null = null;
+  let corregida: Corregida | null = null;
+
   if (isMock()) {
     // Valores previos para el registro (mockUpdateOp cambia la fila en el lugar).
     const previa = mockListOps().find((o) => o.id === params.id);
@@ -119,88 +129,105 @@ export async function PATCH(
       moneda: previa.moneda,
     };
     if (tocaImportes) {
-      const rechazo = chequearImportes(previa, mockListItems(params.id).length, patch);
-      if (rechazo) return rechazo;
+      const res = mockCorregirVenta(params.id, importes.patch);
+      if (!res) return NextResponse.json({ error: "Operación no encontrada" }, { status: 404 });
+      if ("error" in res) return NextResponse.json({ error: errorDeCorregir(res.error) }, { status: 409 });
+      corregida = res;
+      aviso = avisoDeSobreventa(res.lineas);
     }
-    const res = mockUpdateOp(params.id, patch);
-    if (!res.ok) {
+    const res = tocaInternos ? mockUpdateOp(params.id, internos) : null;
+    if (res && !res.ok) {
       return NextResponse.json({ error: res.error }, { status: res.status });
     }
-    const registro = actividadEdicion(params.id, antes, patch, actor);
+    const op = mockListOps().find((o) => o.id === params.id)!;
+    const registro = actividadEdicion(params.id, antes, patch, actor, corregida);
     if (registro) await registrarActividad(null, registro);
     return NextResponse.json({
-      id: res.op.id,
-      notas: res.op.notas,
-      fecha_evento: res.op.fecha_evento,
-      monto: res.op.monto,
-      fee: res.op.fee,
-      cantidad: res.op.cantidad,
+      id: op.id,
+      notas: op.notas,
+      fecha_evento: op.fecha_evento,
+      monto: op.monto,
+      fee: op.fee,
+      cantidad: op.cantidad,
+      moneda: op.moneda,
+      ...(aviso ? { aviso } : {}),
     });
   }
 
   const admin = createAdminSupabase();
-  // Valores previos: para el registro de actividad y, si se tocan importes,
-  // para decidir si se puede. Sin importes, si la lectura falla se registra
-  // igual, sin el "antes".
-  const { data: antes, error: errAntes } = await admin
+  // Valores previos para el registro de actividad: si la lectura falla se
+  // registra igual, sin el "antes". Las reglas de los importes NO salen de
+  // acá: las chequea corregir_venta con la operación bloqueada.
+  const { data: antes } = await admin
     .from("operaciones")
-    .select(`code, notas, fecha_evento, ${COLUMNAS_CORREGIR}`)
+    .select("code, notas, fecha_evento, monto, fee, cantidad, moneda")
     .eq("id", params.id)
     .maybeSingle();
 
-  let update = admin.from("operaciones").update(patch).eq("id", params.id);
-
   if (tocaImportes) {
-    if (errAntes) return NextResponse.json({ error: errAntes.message }, { status: 500 });
-    if (!antes) return NextResponse.json({ error: "Operación no encontrada" }, { status: 404 });
-    const { count, error: errItems } = await admin
-      .from("operacion_items")
-      .select("id", { count: "exact", head: true })
-      .eq("operacion_id", params.id);
-    if (errItems) return NextResponse.json({ error: errItems.message }, { status: 500 });
-    const rechazo = chequearImportes(antes as unknown as OpCorregible, count ?? 0, patch);
-    if (rechazo) return rechazo;
-    // Mismas condiciones en el UPDATE: si entre la lectura y acá alguien
-    // registró el pago o la canceló, no se pisa.
-    update = update
-      .eq("tipo", "operacion")
-      .neq("status", "cancelada")
-      .is("pago_confirmado_at", null)
-      .is("pago_informado_at", null)
-      .is("cerrada_at", null)
-      .is("reembolso_at", null);
+    // Todo en una transacción (migración 0061): reglas con la fila bloqueada
+    // y, si cambia la cantidad de una venta que ya tomó stock, devolver,
+    // guardar y volver a tomar.
+    const { data: r, error } = await admin.rpc("corregir_venta", {
+      p_op: params.id,
+      p_cantidad: importes.patch.cantidad ?? null,
+      p_monto: importes.patch.monto ?? null,
+      p_fee: importes.patch.fee ?? null,
+      p_moneda: importes.patch.moneda ?? null,
+    });
+    if (error) {
+      const code = (error as { code?: string }).code;
+      // P0001 = RAISE de un trigger (mensaje escrito para humanos); 23514 = check.
+      if (code === "P0001" || code === "23514") {
+        return NextResponse.json({ error: error.message }, { status: 409 });
+      }
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+    const res = r as Corregida | { error: string } | null;
+    if (!res) return NextResponse.json({ error: "Operación no encontrada" }, { status: 404 });
+    if ("error" in res) return NextResponse.json({ error: errorDeCorregir(res.error) }, { status: 409 });
+    corregida = res;
+    aviso = avisoDeSobreventa(res.lineas);
+    // La tienda muestra el stock: si se movió, reflejarlo.
+    if (res.lineas) refrescarTienda();
   }
 
-  const { data, error } = await update
-    .select("id, notas, fecha_evento, monto, fee, cantidad")
+  if (tocaInternos) {
+    const { data, error } = await admin
+      .from("operaciones")
+      .update(internos)
+      .eq("id", params.id)
+      .select("id")
+      .maybeSingle();
+    if (error) {
+      const code = (error as { code?: string }).code;
+      if (code === "P0001" || code === "23514") {
+        return NextResponse.json({ error: error.message }, { status: 409 });
+      }
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+    if (!data) return NextResponse.json({ error: "Operación no encontrada" }, { status: 404 });
+  }
+
+  const { data: fila, error: errFila } = await admin
+    .from("operaciones")
+    .select("id, notas, fecha_evento, monto, fee, cantidad, moneda")
+    .eq("id", params.id)
     .maybeSingle();
+  if (errFila) return NextResponse.json({ error: errFila.message }, { status: 500 });
 
-  if (error) {
-    // P0001 = RAISE de un trigger (mensaje escrito para humanos); 23514 = check.
-    const code = (error as { code?: string }).code;
-    if (code === "P0001" || code === "23514") {
-      return NextResponse.json({ error: error.message }, { status: 409 });
-    }
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
-  if (!data) {
-    if (tocaImportes && antes) {
-      return NextResponse.json(
-        { error: "La operación cambió mientras la editabas; refrescá y probá de nuevo" },
-        { status: 409 }
-      );
-    }
-    return NextResponse.json(
-      { error: "Operación no encontrada" },
-      { status: 404 }
-    );
-  }
-
-  const registro = actividadEdicion(params.id, (antes as Previa | null) ?? null, patch, actor);
+  const registro = actividadEdicion(params.id, (antes as Previa | null) ?? null, patch, actor, corregida);
   if (registro) await registrarActividad(admin, registro);
 
-  return NextResponse.json(data);
+  return NextResponse.json({ ...(fila ?? { id: params.id }), ...(aviso ? { aviso } : {}) });
 }
+
+// Lo que devuelve corregir_venta (migración 0061).
+type Corregida = {
+  antes: { cantidad: number; monto: number | string; fee: number | string; moneda: Moneda };
+  despues: { cantidad: number; monto: number | string; fee: number | string; moneda: Moneda };
+  lineas: LineaDescontada[] | null;
+};
 
 // DELETE /api/operaciones/[id] — elimina una venta manual cancelada que se
 // cargó con un error (TKT-32). Borrado real: la operación y lo que cuelga de
@@ -217,92 +244,39 @@ export async function DELETE(
   if (isMock()) {
     const op = mockListOps().find((o) => o.id === params.id);
     if (!op) return NextResponse.json({ error: "Operación no encontrada" }, { status: 404 });
-    const motivo = motivoNoEliminar(op as OpCorregible);
-    if (motivo) return NextResponse.json({ error: motivo }, { status: 409 });
-    if (mockFacturaDeOperacion(params.id)) {
-      return NextResponse.json({ error: "Tiene una factura emitida: no se puede eliminar" }, { status: 409 });
-    }
-    const copia = { ...op };
-    mockDeleteOp(params.id);
-    await registrarActividad(null, actividadEliminacion(params.id, copia, actor));
+    const registro = actividadEliminacion(params.id, { ...op } as unknown as VentaEliminada, actor);
+    const res = mockEliminarVenta(params.id, registro);
+    if (!res) return NextResponse.json({ error: "Operación no encontrada" }, { status: 404 });
+    if ("error" in res) return NextResponse.json({ error: errorDeEliminar(res.error) }, { status: 409 });
     return NextResponse.json({ ok: true, id: params.id });
   }
 
   const admin = createAdminSupabase();
+  // Para la frase del registro. Las reglas las chequea eliminar_venta con la
+  // operación bloqueada; esto no decide nada.
   const { data: op, error: readErr } = await admin
     .from("operaciones")
-    .select(
-      `id, code, evento, comprador_alias, vendedor_alias, cliente_id, cliente_email, ticket_id, sector, fecha_evento, notas, cuenta_debitar, created_at, cancelada_at, cancelada_por, ${COLUMNAS_CORREGIR}`
-    )
+    .select("code, evento, comprador_alias, cantidad, monto, fee, moneda, cancelada_por")
     .eq("id", params.id)
     .maybeSingle();
   if (readErr) return NextResponse.json({ error: readErr.message }, { status: 500 });
   if (!op) return NextResponse.json({ error: "Operación no encontrada" }, { status: 404 });
 
-  const motivo = motivoNoEliminar(op as unknown as OpCorregible);
-  if (motivo) return NextResponse.json({ error: motivo }, { status: 409 });
-
-  const { count, error: errFact } = await admin
-    .from("facturas")
-    .select("id", { count: "exact", head: true })
-    .eq("operacion_id", params.id);
-  if (errFact) return NextResponse.json({ error: errFact.message }, { status: 500 });
-  if ((count ?? 0) > 0) {
-    return NextResponse.json({ error: "Tiene una factura emitida: no se puede eliminar" }, { status: 409 });
-  }
-
-  // Mismas condiciones en el DELETE: si entre la lectura y acá alguien la
-  // reabrió o le registró un pago, no se borra.
-  const { data: borradas, error } = await admin
-    .from("operaciones")
-    .delete()
-    .eq("id", params.id)
-    .eq("tipo", "operacion")
-    .eq("status", "cancelada")
-    .is("pago_confirmado_at", null)
-    .is("pago_informado_at", null)
-    .is("pago_proveedor_at", null)
-    .is("entrada_recibida_at", null)
-    .is("cerrada_at", null)
-    .is("reembolso_at", null)
-    .select("id");
+  // Una sola transacción (migración 0061): reglas, factura, devolver stock si
+  // quedó tomado, la copia completa (fila, historial y líneas) en Actividad y
+  // el borrado. Si algo falla no pasa nada de eso.
+  const registro = actividadEliminacion(params.id, op as unknown as VentaEliminada, actor);
+  const { data: r, error } = await admin.rpc("eliminar_venta", {
+    p_op: params.id,
+    p_registro: filaDeActividad(registro),
+  });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  if (!borradas || borradas.length === 0) {
-    return NextResponse.json(
-      { error: "La operación cambió mientras la eliminabas; refrescá y probá de nuevo" },
-      { status: 409 }
-    );
-  }
+  const res = r as { ok: true } | { error: string } | null;
+  if (!res) return NextResponse.json({ error: "Operación no encontrada" }, { status: 404 });
+  if ("error" in res) return NextResponse.json({ error: errorDeEliminar(res.error) }, { status: 409 });
 
-  await registrarActividad(admin, actividadEliminacion(params.id, op as unknown as VentaEliminada, actor));
+  refrescarTienda();
   return NextResponse.json({ ok: true, id: params.id });
-}
-
-// Rechazo de una edición de importes: la regla de la operación, las líneas
-// (un pedido con varias entradas suma sus líneas; no se edita el total) y que
-// la comisión no supere el total.
-function chequearImportes(
-  op: OpCorregible,
-  lineas: number,
-  patch: Patch
-): NextResponse | null {
-  const motivo = motivoNoEditarImportes(op);
-  if (motivo) return NextResponse.json({ error: motivo }, { status: 409 });
-  if (lineas > 0) {
-    return NextResponse.json(
-      { error: "Tiene entradas cargadas por línea: no se puede editar el total" },
-      { status: 409 }
-    );
-  }
-  const final: Importes = {
-    monto: patch.monto ?? Number(op.monto),
-    fee: patch.fee ?? Number(op.fee),
-    cantidad: patch.cantidad ?? Number(op.cantidad),
-  };
-  const sinStock = motivoNoCambiarCantidad(op, final.cantidad);
-  if (sinStock) return NextResponse.json({ error: sinStock }, { status: 409 });
-  const error = errorDeImportes(final);
-  return error ? NextResponse.json({ error }, { status: 400 }) : null;
 }
 
 type Previa = {
@@ -323,11 +297,12 @@ function actividadEdicion(
   id: string,
   antes: Previa | null,
   patch: Patch,
-  actor: Actor | null
+  actor: Actor | null,
+  // Lo que devolvió corregir_venta: el antes y el después de los importes,
+  // leídos con la fila bloqueada (más fiel que la lectura previa).
+  corregida: Corregida | null = null
 ): NuevaActividad | null {
   const fecha = (f: string | null) => (f ? formatFecha(f) : "sin fecha");
-  const moneda = (antes?.moneda ?? "USD") as Moneda;
-  const plata = (n: unknown) => (n == null ? "—" : formatMonto(Number(n), moneda));
   const cambios: Record<string, { antes?: unknown; despues: unknown }> = {};
   const partes: string[] = [];
   for (const campo of ["fecha_evento", "notas"] as const) {
@@ -343,15 +318,30 @@ function actividadEdicion(
     }
   }
   // Importes (TKT-32): el antes y el después a la vista, porque es plata.
-  const ETIQUETA = { cantidad: "cantidad", monto: "total", fee: "comisión" } as const;
-  for (const campo of ["cantidad", "monto", "fee"] as const) {
-    if (patch[campo] == null) continue;
-    const previo = antes?.[campo] ?? null;
-    const nuevo = patch[campo]!;
-    if (antes && previo != null && Number(previo) === nuevo) continue;
-    cambios[campo] = antes ? { antes: previo == null ? null : Number(previo), despues: nuevo } : { despues: nuevo };
-    const txt = campo === "cantidad" ? (n: unknown) => (n == null ? "—" : `×${n}`) : plata;
-    partes.push(antes ? `${ETIQUETA[campo]} ${txt(previo)} → ${txt(nuevo)}` : `${ETIQUETA[campo]} → ${txt(nuevo)}`);
+  if (corregida) {
+    const ca = corregida.antes;
+    const cd = corregida.despues;
+    const plata = (n: unknown, m: Moneda) => formatMonto(Number(n), m);
+    if (ca.moneda !== cd.moneda) {
+      cambios.moneda = { antes: ca.moneda, despues: cd.moneda };
+      partes.push(`moneda ${ca.moneda} → ${cd.moneda}`);
+    }
+    if (Number(ca.cantidad) !== Number(cd.cantidad)) {
+      cambios.cantidad = { antes: Number(ca.cantidad), despues: Number(cd.cantidad) };
+      partes.push(`cantidad ×${ca.cantidad} → ×${cd.cantidad}`);
+    }
+    if (Number(ca.monto) !== Number(cd.monto) || ca.moneda !== cd.moneda) {
+      cambios.monto = { antes: Number(ca.monto), despues: Number(cd.monto) };
+      partes.push(`total ${plata(ca.monto, ca.moneda)} → ${plata(cd.monto, cd.moneda)}`);
+    }
+    if (Number(ca.fee) !== Number(cd.fee) || ca.moneda !== cd.moneda) {
+      cambios.fee = { antes: Number(ca.fee), despues: Number(cd.fee) };
+      partes.push(`comisión ${plata(ca.fee, ca.moneda)} → ${plata(cd.fee, cd.moneda)}`);
+    }
+    if (corregida.lineas) {
+      cambios.stock = { antes: Number(ca.cantidad), despues: corregida.lineas };
+      partes.push("stock de la tienda reajustado");
+    }
   }
   if (partes.length === 0) return null;
   return {

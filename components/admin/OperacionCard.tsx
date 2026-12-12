@@ -33,6 +33,7 @@ import {
   semaforoDe,
   sePuedeFacturar,
   totalItem,
+  type Moneda,
   type OperacionItem,
   type Operacion,
   type StatusAction,
@@ -67,7 +68,7 @@ type Props = {
   onAction?: (op: Operacion, action: StatusAction, okMsg: string) => void;
   onUpdate?: (
     op: Operacion,
-    patch: Partial<Pick<Operacion, "notas" | "fecha_evento" | "monto" | "fee" | "cantidad">>,
+    patch: Partial<Pick<Operacion, "notas" | "fecha_evento" | "monto" | "fee" | "cantidad" | "moneda">>,
     okMsg: string
   ) => void;
   // Elimina una venta manual cancelada (TKT-32). Sin esto no hay botón.
@@ -402,12 +403,15 @@ export default function OperacionCard({
               // Edición a medio hacer: el refresco automático espera.
               <div className="mt-3 space-y-2 rounded-xl bg-canvas px-3 py-2.5 text-xs" data-editando="">
                 <p className="font-semibold text-ink">Corregir la venta</p>
-                <div className="grid grid-cols-3 gap-2">
+                {op.pago_proveedor_at && (
+                  <p className="text-muted">Ya se le pagó al proveedor: solo se puede cambiar la comisión.</p>
+                )}
+                <div className="grid grid-cols-4 gap-2">
                   {(
                     [
                       ["cantidad", "Cantidad", "1"],
-                      ["costo", `Costo c/u (${op.moneda})`, "0.01"],
-                      ["comision", `Comisión c/u (${op.moneda})`, "0.01"],
+                      ["costo", `Costo c/u (${importesDraft.moneda})`, "0.01"],
+                      ["comision", `Comisión c/u (${importesDraft.moneda})`, "0.01"],
                     ] as const
                   ).map(([campo, label, step]) => (
                     <label key={campo} className="block">
@@ -418,20 +422,38 @@ export default function OperacionCard({
                         min={campo === "cantidad" ? 1 : 0}
                         max={campo === "cantidad" ? 100 : undefined}
                         step={step}
+                        // Proveedor pago: el costo y la cantidad ya se le pagaron así.
+                        disabled={!!op.pago_proveedor_at && campo !== "comision"}
                         value={importesDraft[campo]}
                         onChange={(e) => setImportesDraft((d) => ({ ...d, [campo]: e.target.value }))}
-                        className="w-full rounded-lg border border-line bg-white px-2.5 py-1.5 text-xs tabular-nums outline-none focus:border-brand"
+                        className="w-full rounded-lg border border-line bg-white px-2.5 py-1.5 text-xs tabular-nums outline-none focus:border-brand disabled:opacity-60"
                       />
                     </label>
                   ))}
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] font-medium text-muted">Moneda</span>
+                    <select
+                      value={importesDraft.moneda}
+                      disabled={!!op.pago_proveedor_at}
+                      onChange={(e) => setImportesDraft((d) => ({ ...d, moneda: e.target.value as Moneda }))}
+                      className="w-full rounded-lg border border-line bg-white px-2 py-1.5 text-xs outline-none focus:border-brand disabled:opacity-60"
+                    >
+                      <option value="USD">USD</option>
+                      <option value="ARS">ARS</option>
+                    </select>
+                  </label>
                 </div>
                 <p className={importesNuevos && !importesNuevos.ok ? "text-estado-cancelada" : "text-[#4A4E5E]"}>
                   {importesNuevos && importesNuevos.ok ? (
                     <>
                       Total{" "}
-                      <span className="font-semibold tabular-nums">{formatMonto(importesNuevos.importes.monto, op.moneda)}</span>
+                      <span className="font-semibold tabular-nums">
+                        {formatMonto(importesNuevos.importes.monto, importesNuevos.importes.moneda)}
+                      </span>
                       {" · "}comisión{" "}
-                      <span className="font-semibold tabular-nums">{formatMonto(importesNuevos.importes.fee, op.moneda)}</span>
+                      <span className="font-semibold tabular-nums">
+                        {formatMonto(importesNuevos.importes.fee, importesNuevos.importes.moneda)}
+                      </span>
                       <span className="text-muted"> (antes {formatMonto(op.monto, op.moneda)})</span>
                     </>
                   ) : importesNuevos && !importesNuevos.ok ? (

@@ -438,7 +438,7 @@ export default function AdminDashboard({
   // cargada con error (TKT-32) vía PATCH /api/operaciones/[id].
   async function updateOp(
     op: Operacion,
-    patch: Partial<Pick<Operacion, "notas" | "fecha_evento" | "monto" | "fee" | "cantidad">>,
+    patch: Partial<Pick<Operacion, "notas" | "fecha_evento" | "monto" | "fee" | "cantidad" | "moneda">>,
     okMsg: string
   ) {
     setBusyId(op.id);
@@ -463,11 +463,14 @@ export default function AdminDashboard({
                 monto: data.monto != null ? Number(data.monto) : o.monto,
                 fee: data.fee != null ? Number(data.fee) : o.fee,
                 cantidad: data.cantidad != null ? Number(data.cantidad) : o.cantidad,
+                moneda: data.moneda ?? o.moneda,
               }
             : o
         )
       );
       push("success", okMsg);
+      // Cambió la cantidad de una venta con stock y no alcanzó (sobreventa).
+      if (data.aviso) push("error", data.aviso);
     } catch {
       push("error", "Error de red al guardar");
     } finally {
