@@ -1,12 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  categoriasDelCatalogo,
   estadoTarjeta,
-  eventosParaCarrusel,
-  opcionesDelCatalogo,
   fotoCarruselValida,
+  linkCategoria,
   MAX_CARRUSEL,
-  mesLegible,
-  mesPasado,
   reordenar,
   tarjetasVisibles,
   validarTarjeta,
@@ -15,63 +13,55 @@ import {
 
 // La home es pública: estos tests fijan qué tarjeta entra al carrusel y que lo
 // que viaja al navegador no lleva nada de precio, stock ni disponibilidad.
+// Desde TKT-27 cada tarjeta es una categoría fija: no vence.
 
 const HOY = "2026-10-31";
 const FOTO = "https://abc.supabase.co/storage/v1/object/public/carrusel/x.webp";
 
 function tarjeta(id: string, extra: Partial<TarjetaCarrusel> = {}): TarjetaCarrusel {
-  return { id, nombre: `Evento ${id}`, categoria: "Fútbol", mes: "2026-12-01", imagen_url: FOTO, orden: 0, ...extra };
+  return { id, nombre: null, categoria: `Cat ${id}`, mes: null, imagen_url: FOTO, orden: 0, ...extra };
 }
 
 describe("tarjetasVisibles", () => {
   it("van en el orden del panel", () => {
-    const r = tarjetasVisibles([tarjeta("b", { orden: 1 }), tarjeta("a", { orden: 0 }), tarjeta("c", { orden: 2 })], HOY);
+    const r = tarjetasVisibles([tarjeta("b", { orden: 1 }), tarjeta("a", { orden: 0 }), tarjeta("c", { orden: 2 })]);
     expect(r.map((t) => t.id)).toEqual(["a", "b", "c"]);
   });
 
   it("sin foto no hay tarjeta (nada de placeholders)", () => {
-    const r = tarjetasVisibles([tarjeta("a", { imagen_url: null }), tarjeta("b")], HOY);
+    const r = tarjetasVisibles([tarjeta("a", { imagen_url: null }), tarjeta("b")]);
     expect(r.map((t) => t.id)).toEqual(["b"]);
   });
 
   it("una foto que no es de nuestro bucket tampoco cuenta", () => {
-    const r = tarjetasVisibles([tarjeta("a", { imagen_url: "https://otro.com/x.jpg" })], HOY);
-    expect(r).toEqual([]);
+    expect(tarjetasVisibles([tarjeta("a", { imagen_url: "https://otro.com/x.jpg" })])).toEqual([]);
   });
 
-  it("la de un mes que ya pasó no se muestra; la del mes en curso sí", () => {
-    const r = tarjetasVisibles(
-      [tarjeta("vieja", { mes: "2026-09-01" }), tarjeta("este-mes", { mes: "2026-10-01" })],
-      HOY
-    );
-    expect(r.map((t) => t.id)).toEqual(["este-mes"]);
+  it("no vencen: una tarjeta vieja con un mes que ya pasó se sigue mostrando, por su categoría", () => {
+    const vieja = tarjeta("vieja", { nombre: "ADIOS APACHE", categoria: "Fútbol", mes: "2026-01-01" });
+    const [t] = tarjetasVisibles([vieja]);
+    expect(t).toMatchObject({ id: "vieja", categoria: "Fútbol", nombre: null, mes: null });
   });
 
   it("como mucho 8", () => {
     const muchas = Array.from({ length: 11 }, (_, i) => tarjeta(`t${i}`, { orden: i }));
-    expect(tarjetasVisibles(muchas, HOY)).toHaveLength(MAX_CARRUSEL);
+    expect(tarjetasVisibles(muchas)).toHaveLength(MAX_CARRUSEL);
   });
 
   it("lo que viaja es solo lo que muestra la tarjeta", () => {
-    const [t] = tarjetasVisibles([tarjeta("a")], HOY);
+    const [t] = tarjetasVisibles([tarjeta("a", { nombre: "Viejo", mes: "2026-12-01" })]);
     expect(Object.keys(t).sort()).toEqual(["categoria", "id", "imagen_url", "mes", "nombre", "orden"]);
+    expect(t.nombre).toBeNull();
+    expect(t.mes).toBeNull();
     expect(JSON.stringify(t)).not.toMatch(/precio|stock|dispon/i);
   });
 });
 
 describe("estadoTarjeta (lo que ve el panel)", () => {
-  it("dice por qué no se muestra", () => {
-    expect(estadoTarjeta(tarjeta("a"), HOY)).toBe("visible");
-    expect(estadoTarjeta(tarjeta("a", { imagen_url: null }), HOY)).toBe("sin_foto");
-    expect(estadoTarjeta(tarjeta("a", { mes: "2026-01-01" }), HOY)).toBe("vencida");
-  });
-});
-
-describe("mesPasado", () => {
-  it("compara por mes, no por día", () => {
-    expect(mesPasado("2026-10-01", "2026-10-31")).toBe(false);
-    expect(mesPasado("2026-09-01", "2026-10-01")).toBe(true);
-    expect(mesPasado("2027-01-01", "2026-12-31")).toBe(false);
+  it("solo depende de la foto", () => {
+    expect(estadoTarjeta(tarjeta("a"))).toBe("visible");
+    expect(estadoTarjeta(tarjeta("a", { imagen_url: null }))).toBe("sin_foto");
+    expect(estadoTarjeta(tarjeta("a", { mes: "2020-01-01" }))).toBe("visible");
   });
 });
 
@@ -110,110 +100,75 @@ describe("reordenar", () => {
 });
 
 describe("validarTarjeta", () => {
-  it("limpia y lleva el mes al día 1", () => {
-    expect(validarTarjeta({ nombre: "  Final   Mundial ", categoria: "Mundial 2026", mes: "2026-07" })).toEqual({
+  const categorias = ["Champions League", "Fórmula 1", "Mundial 2026"];
+  const tarjetas = [
+    tarjeta("ucl", { categoria: "Champions League" }),
+    tarjeta("vieja", { categoria: "Fútbol" }), // sin eventos hoy
+  ];
+
+  it("una del catálogo, escrita como en el catálogo", () => {
+    expect(validarTarjeta({ categoria: "  formula   1 " }, { categorias, tarjetas })).toEqual({
       ok: true,
-      value: { nombre: "Final Mundial", categoria: "Mundial 2026", mes: "2026-07-01" },
+      value: { categoria: "Fórmula 1" },
     });
-    expect(validarTarjeta({ nombre: "GP Monza", categoria: "Fórmula 1", mes: "2026-09-06" })).toMatchObject({
+  });
+
+  it("no acepta una que no está en el catálogo", () => {
+    expect(validarTarjeta({ categoria: "Tenis" }, { categorias, tarjetas })).toEqual({
+      ok: false,
+      error: "Elegí una categoría del catálogo",
+    });
+    expect(validarTarjeta({ categoria: "  " }, { categorias, tarjetas })).toMatchObject({ ok: false });
+    expect(validarTarjeta({}, { categorias, tarjetas })).toMatchObject({ ok: false });
+  });
+
+  it("no repite una categoría que ya tiene tarjeta", () => {
+    expect(validarTarjeta({ categoria: "champions league" }, { categorias, tarjetas })).toEqual({
+      ok: false,
+      error: "Ya hay una tarjeta de «Champions League»",
+    });
+  });
+
+  it("al editar, la propia sigue valiendo aunque se haya quedado sin eventos", () => {
+    expect(validarTarjeta({ categoria: "Fútbol" }, { categorias, tarjetas, id: "vieja" })).toEqual({
       ok: true,
-      value: { mes: "2026-09-01" },
+      value: { categoria: "Fútbol" },
+    });
+    // Pero otra tarjeta no puede pasarse a esa.
+    expect(validarTarjeta({ categoria: "Fútbol" }, { categorias, tarjetas, id: "ucl" })).toMatchObject({ ok: false });
+    // Y la propia se puede cambiar por otra del catálogo.
+    expect(validarTarjeta({ categoria: "Mundial 2026" }, { categorias, tarjetas, id: "vieja" })).toMatchObject({
+      ok: true,
     });
   });
-
-  it("pide lo que falta", () => {
-    expect(validarTarjeta({ nombre: "", categoria: "x", mes: "2026-07" })).toMatchObject({ ok: false });
-    expect(validarTarjeta({ nombre: "x", categoria: " ", mes: "2026-07" })).toMatchObject({ ok: false });
-    expect(validarTarjeta({ nombre: "x", categoria: "y", mes: "2026-13" })).toMatchObject({ ok: false });
-    expect(validarTarjeta({ nombre: "x", categoria: "y", mes: "julio" })).toMatchObject({ ok: false });
-    expect(validarTarjeta({ nombre: "x".repeat(200), categoria: "y", mes: "2026-07" })).toMatchObject({ ok: false });
-  });
 });
 
-describe("mesLegible", () => {
-  it("mes y año, sin correrse de mes", () => {
-    expect(mesLegible("2026-11-01")).toEqual({ mes: "NOV", anio: "2026", completo: "Noviembre 2026" });
-    expect(mesLegible("2026-01-01", "en")).toEqual({ mes: "JAN", anio: "2026", completo: "January 2026" });
-  });
-});
-
-describe("eventosParaCarrusel (los eventos existentes para el form del panel)", () => {
-  const t = (evento: string, competicion: string | null, fecha: string | null) => ({ evento, competicion, fecha });
-
-  it("un evento por nombre y día, aunque tenga varios sectores", () => {
-    const r = eventosParaCarrusel(
-      [
-        t("Real Madrid vs Manchester City", "UEFA Champions League", "2026-11-11T20:00:00Z"),
-        t("Real Madrid vs Manchester City", "UEFA Champions League", "2026-11-11T20:00:00Z"),
-        t("real madrid  vs Manchester City ", "UEFA Champions League", "2026-11-11T21:00:00Z"),
-      ],
-      HOY
-    );
-    expect(r).toHaveLength(1);
-    expect(r[0]).toMatchObject({
-      nombre: "Real Madrid vs Manchester City",
-      categoria: "UEFA Champions League",
-      mes: "2026-11-01",
-      fecha: "2026-11-11",
-    });
-  });
-
-  it("el mismo nombre en otra fecha es otro evento", () => {
-    const r = eventosParaCarrusel([t("Final", "Copa", "2026-12-01"), t("Final", "Copa", "2027-05-01")], HOY);
-    expect(r.map((e) => e.fecha)).toEqual(["2026-12-01", "2027-05-01"]);
-    expect(new Set(r.map((e) => e.clave)).size).toBe(2);
-  });
-
-  it("deja afuera los ya pasados y los sin nombre", () => {
-    const r = eventosParaCarrusel([t("Ayer", "X", "2026-10-30"), t("  ", "X", "2026-12-01"), t("Hoy", "X", HOY)], HOY);
-    expect(r.map((e) => e.nombre)).toEqual(["Hoy"]);
-  });
-
-  it("sin fecha: entra sin mes (lo elige el admin) y va al final", () => {
-    const r = eventosParaCarrusel([t("Abono", "Liga", null), t("Clásico", "Liga", "2027-03-01")], HOY);
-    expect(r.map((e) => [e.nombre, e.mes])).toEqual([
-      ["Clásico", "2027-03-01"],
-      ["Abono", null],
-    ]);
-  });
-
-  it("sin competición: categoría vacía", () => {
-    expect(eventosParaCarrusel([t("Show", null, "2026-12-05")], HOY)[0].categoria).toBe("");
-  });
-
-  it("ordena por fecha y, el mismo día, por nombre", () => {
-    const r = eventosParaCarrusel(
-      [t("Zeta", "A", "2026-12-01"), t("Alfa", "A", "2026-12-01"), t("Beta", "A", "2026-11-20")],
-      HOY
-    );
-    expect(r.map((e) => e.nombre)).toEqual(["Beta", "Alfa", "Zeta"]);
-  });
-});
-
-describe("opcionesDelCatalogo (lo que ofrece el form del carrusel)", () => {
-  const t = (evento: string, competicion: string | null, source: "portal" | "manual", fecha = "2026-12-01") => ({
-    evento,
+describe("categoriasDelCatalogo (lo que ofrece el panel)", () => {
+  const t = (competicion: string | null, source: "portal" | "manual", fecha: string | null = "2026-12-01") => ({
     competicion,
     fecha,
     source,
   });
   const catalogo = [
-    t("Clásico", "LaLiga", "portal"),
-    t("Superclásico", "Liga Profesional", "manual"),
-    t("Derby", "Premier League", "portal", "2026-01-01"), // pasado
-    t("Otro", "liga profesional", "manual"),
-    t("Show", null, "manual"),
+    t("LaLiga", "portal"),
+    t("Liga Profesional", "manual"),
+    t("Premier League", "portal", "2026-01-01"), // pasado
+    t("liga profesional", "manual"),
+    t(null, "manual"),
+    t("Abonos", "manual", null), // sin fecha: sigue vigente
   ];
 
-  it("eventos y competiciones de todo el catálogo vigente, sin repetir", () => {
-    const r = opcionesDelCatalogo(catalogo, true, HOY);
-    expect(r.eventos.map((e) => e.nombre)).toEqual(["Clásico", "Otro", "Show", "Superclásico"]);
-    expect(r.competiciones).toEqual(["LaLiga", "Liga Profesional"]);
+  it("las competiciones vigentes, A-Z, sin repetir", () => {
+    expect(categoriasDelCatalogo(catalogo, true, HOY)).toEqual(["Abonos", "LaLiga", "Liga Profesional"]);
   });
 
   it("con Passion apagado, solo lo propio (lo mismo que ve la tienda)", () => {
-    const r = opcionesDelCatalogo(catalogo, false, HOY);
-    expect(r.eventos.map((e) => e.nombre)).toEqual(["Otro", "Show", "Superclásico"]);
-    expect(r.competiciones).toEqual(["Liga Profesional"]);
+    expect(categoriasDelCatalogo(catalogo, false, HOY)).toEqual(["Abonos", "Liga Profesional"]);
+  });
+});
+
+describe("linkCategoria", () => {
+  it("la tienda filtrada por la categoría", () => {
+    expect(linkCategoria("Fórmula 1")).toBe("/buscar?cat=F%C3%B3rmula%201");
   });
 });

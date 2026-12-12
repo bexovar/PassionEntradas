@@ -1,17 +1,19 @@
 "use client";
 
-// Carrusel de eventos de la home (TKT-12): tarjetas tipo ticket (foto 4:3
+// Carrusel de la home (TKT-12, TKT-27): tarjetas tipo ticket (foto 4:3
 // arriba, talón perforado abajo) en una pista con scroll-snap. En el celular
 // se desliza con el dedo; en escritorio hay flechas. Sin autoplay. Curado a
-// mano desde el panel; sin precio, stock ni disponibilidad (lib/carrusel).
+// mano desde el panel: cada tarjeta es una categoría fija del catálogo, sin
+// fecha, precio, stock ni disponibilidad (lib/carrusel).
 //
 // Tocar una tarjeta abre el modal de solicitud de acceso: el visitante está
-// deslogueado y en el evento no podría ver nada, así que la curiosidad
-// desemboca en el formulario. Con sesión, la tarjeta lleva a la tienda.
+// deslogueado y en la tienda no podría ver nada, así que la curiosidad
+// desemboca en el formulario. Con sesión, la tarjeta lleva a la tienda
+// filtrada por su categoría.
 
 import { useEffect, useRef, useState } from "react";
 import { TX, type Lang } from "@/lib/tienda-i18n";
-import { mesLegible, type TarjetaCarrusel } from "@/lib/carrusel";
+import { linkCategoria, type TarjetaCarrusel } from "@/lib/carrusel";
 
 export function CarruselEventos({
   tarjetas,
@@ -66,9 +68,9 @@ export function CarruselEventos({
 
   // La tarjeta entera es el botón (o el link, con sesión). Función de render,
   // no componente: así las tarjetas no se remontan al deslizar.
-  function accion(label: string, children: React.ReactNode) {
+  function accion(label: string, href: string, children: React.ReactNode) {
     return logueado ? (
-      <a className="lp-cc-accion" href="/entradas" aria-label={label} data-sin-wa>
+      <a className="lp-cc-accion" href={href} aria-label={label} data-sin-wa>
         {children}
       </a>
     ) : (
@@ -97,12 +99,12 @@ export function CarruselEventos({
 
       <ul className="lp-carrusel-pista" ref={pista}>
         {tarjetas.map((t, i) => {
-          const m = mesLegible(t.mes, lang);
-          const label = `${t.nombre} · ${t.categoria} · ${m.completo}. ${logueado ? lp.irEntradas : lp.carruselTocar}`;
+          const label = `${t.categoria}. ${logueado ? lp.carruselVer : lp.carruselTocar}`;
           return (
             <li className="lp-cc" key={t.id} aria-label={`${i + 1} / ${total}`}>
               {accion(
                 label,
+                linkCategoria(t.categoria),
                 <>
                   <span className="lp-cc-foto">
                     {/* Todas recortadas igual (4:3, ya encuadradas en el panel). */}
@@ -111,13 +113,9 @@ export function CarruselEventos({
                     )}
                   </span>
                   <span className="lp-cc-stub">
-                    <span className="cal" aria-hidden>
-                      <b>{m.mes}</b>
-                      <span>{m.anio}</span>
-                    </span>
                     <span className="lp-cc-txt">
-                      <span className="lp-cc-comp">{t.categoria}</span>
-                      <span className="lp-cc-nombre">{t.nombre}</span>
+                      <span className="lp-cc-nombre">{t.categoria}</span>
+                      <span className="lp-cc-comp">{logueado ? lp.carruselVer : lp.carruselTocar}</span>
                     </span>
                   </span>
                 </>

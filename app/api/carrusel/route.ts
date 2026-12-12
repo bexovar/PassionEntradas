@@ -13,17 +13,25 @@ import {
 import { actorDe, actorDemo, registrarActividad, type Actor, type NuevaActividad } from "@/lib/actividad";
 import { MAX_BYTES_IMAGEN, pesoLegible, tipoReal } from "@/lib/imagenes";
 import { refrescarTienda } from "@/lib/refrescar-tienda";
-import { MAX_CARRUSEL, reordenar, validarTarjeta, type TarjetaCarrusel } from "@/lib/carrusel";
+import {
+  categoriasDelCatalogo,
+  MAX_CARRUSEL,
+  reordenar,
+  validarTarjeta,
+  type TarjetaCarrusel,
+} from "@/lib/carrusel";
+import { fetchConfigTienda, fetchTickets } from "@/lib/supabase/public";
 
-// /api/carrusel — el carrusel de eventos de la home (TKT-12), curado a mano.
+// /api/carrusel — el carrusel de la home (TKT-12), curado a mano. Desde
+// TKT-27 cada tarjeta es una categoría del catálogo con su foto: no vence.
 // Solo administrador. Las fotos llegan ya encuadradas a 4:3 desde el panel
 // (components/admin/EncuadreFoto); acá se revalida tipo (por los bytes) y peso.
 //
 // GET                                       → { tarjetas, demo }
-// POST multipart  nombre, categoria, mes (+ archivo)   → tarjeta nueva, al final
+// POST multipart  categoria (+ archivo)                → tarjeta nueva, al final
 // PUT multipart   id + archivo                         → cambia la foto
 // PATCH { id, dir: -1 | 1 }                 → la sube o la baja
-// PATCH { id, nombre, categoria, mes }      → edita los textos
+// PATCH { id, categoria }                   → cambia la categoría
 // DELETE { ids: string[] }                  → borra (fila y foto del bucket)
 //
 // Todo cambio llama a refrescarTienda(): la home se regenera sin desplegar.
@@ -50,6 +58,13 @@ async function listar(): Promise<TarjetaCarrusel[]> {
   const { data, error } = await createAdminSupabase().from(TABLA).select(COLUMNAS).order("orden");
   if (error) throw new Error(error.message);
   return (data ?? []) as TarjetaCarrusel[];
+}
+
+// Las categorías que se pueden elegir: las del catálogo que ve la tienda
+// (lecturas cacheadas, las mismas que arma la página de Configuración).
+async function categorias(): Promise<string[]> {
+  const [catalogo, config] = await Promise.all([fetchTickets(), fetchConfigTienda()]);
+  return categoriasDelCatalogo(catalogo, config.portalActivo);
 }
 
 const errorLectura = () => NextResponse.json({ error: "No se pudo leer el carrusel" }, { status: 500 });
@@ -107,23 +122,24 @@ export async function POST(request: Request) {
   } catch {
     return NextResponse.json({ error: "Formulario inválido" }, { status: 400 });
   }
-  const datos = validarTarjeta({ nombre: form.get("nombre"), categoria: form.get("categoria"), mes: form.get("mes") });
-  if (!datos.ok) return NextResponse.json({ error: datos.error }, { status: 400 });
   const foto = await leerFoto(form.get("archivo"));
   if (foto && "error" in foto) return NextResponse.json({ error: foto.error }, { status: 400 });
 
   let lista: TarjetaCarrusel[];
+  let cats: string[];
   try {
-    lista = await listar();
+    [lista, cats] = await Promise.all([listar(), categorias()]);
   } catch {
     return errorLectura();
   }
   if (lista.length >= MAX_CARRUSEL) {
     return NextResponse.json(
-      { error: `La home muestra hasta ${MAX_CARRUSEL} eventos. Sacá uno para sumar otro.` },
+      { error: `La home muestra hasta ${MAX_CARRUSEL} tarjetas. Sacá una para sumar otra.` },
       { status: 400 }
     );
   }
+  const datos = validarTarjeta({ categoria: form.get("categoria") }, { categorias: cats, tarjetas: lista });
+  if (!datos.ok) return NextResponse.json({ error: datos.error }, { status: 400 });
 
   let subida: { url: string; path: string | null } | null = null;
   if (foto) {
@@ -133,7 +149,7 @@ export async function POST(request: Request) {
   }
 
   let tarjeta: TarjetaCarrusel;
-  const fila = { ...datos.value, imagen_url: subida?.url ?? null };
+  const fila = { ...datos.value, nombre: null, mes: null, imagen_url: subida?.url ?? null };
   const admin = isMock() ? null : createAdminSupabase();
   if (!admin) {
     tarjeta = mockAddTarjetaCarrusel(fila);
@@ -157,7 +173,7 @@ export async function POST(request: Request) {
     entidad: "carrusel",
     entidad_id: tarjeta.id,
     codigo: null,
-    resumen: `Sumó «${tarjeta.nombre}» al carrusel de la home${foto ? ` (${foto.ext.toUpperCase()}, ${pesoLegible(foto.size)})` : ", sin foto"}`,
+    resumen: `Sumó «${tarjeta.categoria}» al carrusel de la home${foto ? ` (${foto.ext.toUpperCase()}, ${pesoLegible(foto.size)})` : ", sin foto"}`,
     detalle: { ...datos.value, url: subida?.path ? subida.url : null },
     origen: "panel",
   });
@@ -215,7 +231,7 @@ export async function PUT(request: Request) {
     entidad: "carrusel",
     entidad_id: id,
     codigo: null,
-    resumen: `Cambió la foto de «${anterior.nombre}» en el carrusel (${foto.ext.toUpperCase()}, ${pesoLegible(foto.size)})`,
+    resumen: `Cambió la foto de «${anterior.categoria}» en el carrusel (${foto.ext.toUpperCase()}, ${pesoLegible(foto.size)})`,
     detalle: { url: subida.path ? subida.url : null, bytes: foto.size, tipo: foto.ext },
     origen: "panel",
   });
@@ -259,32 +275,40 @@ export async function PATCH(request: Request) {
       mockSetOrdenCarrusel(cambios);
     }
     const posicion = cambios.findIndex((c) => c.id === id) + 1;
-    await registrarActividad(admin, actividadEdicion(actor, tarjeta, `Movió «${tarjeta.nombre}» al lugar ${posicion} del carrusel`, { orden: cambios }));
+    await registrarActividad(admin, actividadEdicion(actor, tarjeta, `Movió «${tarjeta.categoria}» al lugar ${posicion} del carrusel`, { orden: cambios }));
     refrescarTienda();
     return NextResponse.json({ tarjetas: await listar() });
   }
 
-  // Editar los textos.
-  const datos = validarTarjeta(body);
+  // Cambiar la categoría. Una tarjeta vieja (evento puntual) queda como
+  // tarjeta de categoría: sin nombre ni mes.
+  let cats: string[];
+  try {
+    cats = await categorias();
+  } catch {
+    return errorLectura();
+  }
+  const datos = validarTarjeta(body, { categorias: cats, tarjetas: lista, id });
   if (!datos.ok) return NextResponse.json({ error: datos.error }, { status: 400 });
+  const cambios = { ...datos.value, nombre: null, mes: null };
   let editada: TarjetaCarrusel | null;
   if (admin) {
     const { data, error } = await admin
       .from(TABLA)
-      .update({ ...datos.value, actualizada_por: actor?.email ?? null, updated_at: new Date().toISOString() })
+      .update({ ...cambios, actualizada_por: actor?.email ?? null, updated_at: new Date().toISOString() })
       .eq("id", id)
       .select(COLUMNAS)
       .single();
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     editada = data as TarjetaCarrusel;
   } else {
-    editada = mockUpdateTarjetaCarrusel(id, datos.value);
+    editada = mockUpdateTarjetaCarrusel(id, cambios);
   }
   await registrarActividad(
     admin,
-    actividadEdicion(actor, tarjeta, `Editó «${datos.value.nombre}» en el carrusel`, {
+    actividadEdicion(actor, tarjeta, `Cambió «${tarjeta.categoria}» por «${datos.value.categoria}» en el carrusel`, {
       antes: { nombre: tarjeta.nombre, categoria: tarjeta.categoria, mes: tarjeta.mes },
-      despues: datos.value,
+      despues: cambios,
     })
   );
   refrescarTienda();
@@ -329,8 +353,8 @@ export async function DELETE(request: Request) {
       codigo: null,
       resumen:
         borradas.length === 1
-          ? `Sacó «${borradas[0].nombre}» del carrusel de la home`
-          : `Sacó ${borradas.length} eventos del carrusel de la home`,
+          ? `Sacó «${borradas[0].categoria}» del carrusel de la home`
+          : `Sacó ${borradas.length} tarjetas del carrusel de la home`,
       detalle: { tarjetas: borradas.map((t) => ({ id: t.id, nombre: t.nombre, categoria: t.categoria, mes: t.mes })) },
       origen: "panel",
     });
