@@ -7,7 +7,7 @@ import { eventoPasado, type SyncRun, type TicketFull } from "@/lib/tickets";
 import { ToastViewport, useToast } from "./Toast";
 import { parsePrecio } from "@/lib/precios";
 import { formatMonto, type Moneda } from "@/lib/operaciones";
-import { disponiblesDesdeTotal, stockTotal } from "@/lib/stock";
+import { disponiblesDesdeTotal, planDeAjuste, stockTotal } from "@/lib/stock";
 import Combo from "./Combo";
 
 // Autocompletado de la competición (components/admin/Combo, el mismo del
@@ -130,7 +130,22 @@ const MAX_SECTORES = 20;
 // Una entrada recién publicada no tiene ventas (TKT-33: Editar carga el total
 // = disponibles + vendidas, y necesita saber cuántas hay).
 const conCeroVendidas = (rows: unknown): TicketFull[] =>
-  ((rows ?? []) as TicketFull[]).map((t) => ({ ...t, vendidas: 0 }));
+  ((rows ?? []) as TicketFull[]).map((t) => ({ ...t, vendidas: 0, sin_cubrir: 0 }));
+
+// Debajo de "Stock total" al editar: cuánto hay vendido y cuánto quedaría en
+// la tienda. Si hay pedidas sin cubrir (sobreventa), el stock nuevo las cubre
+// primero: misma regla que la base (planDeAjuste).
+function textoStockEditando(valor: string, vendidas: number | undefined, sinCubrir: number | undefined): string {
+  if (vendidas == null) return "No se pudieron leer las vendidas: recargá la página";
+  const faltan = sinCubrir ?? 0;
+  const base = `Vendidas: ${vendidas}${faltan > 0 ? ` · Pedidas sin cubrir: ${faltan}` : ""}`;
+  const total = Number(valor);
+  if (!valor.trim() || !Number.isInteger(total)) return `${base} · Disponibles: —`;
+  const plan = planDeAjuste(total, vendidas, faltan > 0 ? [{ op: { id: "_" }, falta: faltan }] : []);
+  if (!plan.ok) return `${base} · Disponibles: —`;
+  const cubre = plan.cubiertas > 0 ? ` · Se cubren ${plan.cubiertas} de las pedidas` : "";
+  return `${base}${cubre} · Disponibles: ${plan.stock}`;
+}
 // Una entrada con fecha pasada no se ve en la tienda ni en la lista: sin este
 // aviso, al publicarla parecía que no se había guardado.
 const AVISO_PASADA = 'La fecha ya pasó: no se ve en la tienda y queda en "Ver pasadas".';
@@ -797,13 +812,7 @@ export default function TicketsPanel({
                       />
                       {editando && i === 0 && (
                         <p className="mt-1 text-[11px] text-muted">
-                          {editando.vendidas == null
-                            ? "No se pudieron leer las vendidas: recargá la página"
-                            : `Vendidas: ${editando.vendidas} · Disponibles: ${
-                                s.stock.trim() && Number(s.stock) >= editando.vendidas
-                                  ? Math.trunc(Number(s.stock)) - editando.vendidas
-                                  : "—"
-                              }`}
+                          {textoStockEditando(s.stock, editando.vendidas, editando.sin_cubrir)}
                         </p>
                       )}
                     </div>
@@ -987,6 +996,7 @@ export default function TicketsPanel({
                         las que ya tomaron pedidos confirmados (TKT-33). */}
                     <Dato k="Disponibles" v={String(t.stock ?? 0)} />
                     {t.vendidas != null && <Dato k="Vendidas" v={String(t.vendidas)} />}
+                    {(t.sin_cubrir ?? 0) > 0 && <Dato k="Pedidas sin cubrir" v={String(t.sin_cubrir)} />}
                     <Dato
                       k="Precio de venta"
                       v={venta != null ? formatMonto(venta, moneda) : "A consultar"}
