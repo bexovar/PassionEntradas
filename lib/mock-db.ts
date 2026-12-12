@@ -2,7 +2,17 @@
 // Vive en globalThis para sobrevivir al hot-reload del dev server; se
 // resetea al reiniciar el proceso. NO usar en producción.
 
-import { avisoDeSobreventa, movimientoDeStock, type LineaDescontada } from "@/lib/stock";
+import {
+  avisoDeSobreventa,
+  faltantesDeEntrada,
+  movimientoDeStock,
+  pedidosAbiertosDeEntrada,
+  planDeAjuste,
+  sinCubrirPorTicket,
+  vendidasPorTicket,
+  type LineaDescontada,
+  type OpConStock,
+} from "@/lib/stock";
 import {
   bloqueoEnAccesos,
   listarMiembros,
@@ -737,11 +747,83 @@ export function mockAjustarStockManual(ticketId: string, delta: number): void {
   t.updated_at = new Date().toISOString();
 }
 
-export function mockDeleteManual(id: string): boolean {
+// Espejo de stock_propio (migración 0060): disponibles, vendidas y pedidas
+// sin cubrir de cada entrada propia.
+export function mockStockPropio(): Map<string, { stock: number; vendidas: number; sin_cubrir: number }> {
+  const ops = db().ops as OpConStock[];
+  const vendidas = vendidasPorTicket(ops);
+  const sinCubrir = sinCubrirPorTicket(ops);
+  const res = new Map<string, { stock: number; vendidas: number; sin_cubrir: number }>();
+  for (const t of db().manual) {
+    res.set(t.id, { stock: t.stock ?? 0, vendidas: vendidas.get(t.id) ?? 0, sin_cubrir: sinCubrir.get(t.id) ?? 0 });
+  }
+  return res;
+}
+
+// Espejo de editar_entrada_propia (migración 0060): datos y stock juntos; el
+// total menos lo vendido cubre primero los pedidos cortos y el resto queda
+// disponible. Menos de lo vendido no se puede (no toca nada).
+export function mockEditarEntradaPropia(
+  id: string,
+  total: number,
+  patch: Partial<TicketFull>
+):
+  | {
+      ok: true;
+      antes: TicketFull;
+      fila: TicketFull;
+      ajuste: {
+        stock_antes: number | null;
+        stock: number;
+        vendidas: number;
+        cubiertas: { op: string; code: string | null; cantidad: number }[];
+        sin_cubrir: number;
+      };
+    }
+  | { ok: false; error: string }
+  | null {
+  const t = db().manual.find((x) => x.id === id);
+  if (!t) return null;
+  const ops = db().ops as (Operacion & OpConStock)[];
+  const vendidas = vendidasPorTicket(ops).get(id) ?? 0;
+  const plan = planDeAjuste(total, vendidas, faltantesDeEntrada(ops, id));
+  if (!plan.ok) return plan;
+  const antes = { ...t };
+  const cubiertas: { op: string; code: string | null; cantidad: number }[] = [];
+  for (const c of plan.cubrir) {
+    const op = ops.find((o) => o.id === c.id)!;
+    op.stock_descontado = (op.stock_descontado ?? []).map((l) =>
+      l.ticket_id === id ? { ...l, cantidad: l.cantidad + c.cantidad } : l
+    );
+    cubiertas.push({ op: op.id, code: op.code ?? null, cantidad: c.cantidad });
+  }
+  Object.assign(t, patch, { stock: plan.stock, disponible: plan.stock > 0, updated_at: new Date().toISOString() });
+  return {
+    ok: true,
+    antes,
+    fila: t,
+    ajuste: {
+      stock_antes: antes.stock ?? null,
+      stock: plan.stock,
+      vendidas: vendidas + plan.cubiertas,
+      cubiertas,
+      sin_cubrir: plan.sinCubrir,
+    },
+  };
+}
+
+// Espejo de borrar_entrada_propia (migración 0060): no se borra si algún
+// pedido abierto la tiene tomada.
+export function mockBorrarEntradaPropia(
+  id: string
+): { ok: true; borrada: TicketFull } | { ok: false; pedidos: { code: string | null }[] } | null {
   const d = db();
-  const before = d.manual.length;
-  d.manual = d.manual.filter((t) => t.id !== id);
-  return d.manual.length < before;
+  const t = d.manual.find((x) => x.id === id);
+  if (!t) return null;
+  const abiertos = pedidosAbiertosDeEntrada(d.ops as OpConStock[], id);
+  if (abiertos.length > 0) return { ok: false, pedidos: abiertos.map((o) => ({ code: o.code ?? null })) };
+  d.manual = d.manual.filter((x) => x.id !== id);
+  return { ok: true, borrada: { ...t } };
 }
 
 // ---- worker ----------------------------------------------------------------------

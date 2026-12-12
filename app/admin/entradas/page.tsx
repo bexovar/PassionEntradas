@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { createServerSupabase } from "@/lib/supabase/server";
+import { createAdminSupabase, createServerSupabase } from "@/lib/supabase/server";
 import { getRol } from "@/lib/auth";
 import AppHeader from "@/components/AppHeader";
 import AutoRefresh from "@/components/AutoRefresh";
@@ -14,6 +14,7 @@ import {
   mockListManual,
   mockPortalCount,
   mockSyncRuns,
+  mockStockPropio,
 } from "@/lib/mock-db";
 
 export const dynamic = "force-dynamic";
@@ -32,7 +33,8 @@ export default async function AdminEntradasPage() {
 
   if (isMock()) {
     email = MOCK_USER.email;
-    manual = mockListManual();
+    const stock = mockStockPropio();
+    manual = mockListManual().map((t) => conStockPropio(t, stock.get(t.id)));
     syncRuns = mockSyncRuns();
     portalCount = mockPortalCount();
     portalComprables = portalCount;
@@ -58,7 +60,7 @@ export default async function AdminEntradasPage() {
     // como catálogo. "Comprables" = con stock y reservables ahora.
     // Mismo día de corte que la tienda (hora argentina).
     const hoy = hoyArgentina();
-    const [manualRes, syncRes, countRes, comprablesRes, portalRes, compsRes] = await Promise.all([
+    const [manualRes, syncRes, countRes, comprablesRes, portalRes, compsRes, stockRes] = await Promise.all([
       supabase
         .from("tickets")
         .select("*")
@@ -91,8 +93,24 @@ export default async function AdminEntradasPage() {
       // dropdown del form. DISTINCT en la base: bajar una fila por ticket
       // chocaba con el tope de 1000 de PostgREST y faltaban competiciones.
       supabase.rpc("competiciones_catalogo", { p_solo_portal: false }),
+      // Stock de las propias (TKT-33): disponibles, vendidas y pedidas sin
+      // cubrir, leídas en UNA sentencia. Editar carga el total = disponibles
+      // + vendidas, y las dos tienen que ser del mismo momento: si un pedido
+      // se confirmara entre dos lecturas, el total quedaría corrido. Solo
+      // service_role (lee operaciones); el rol ya se verificó arriba.
+      createAdminSupabase().rpc("stock_propio"),
     ]);
-    manual = (manualRes.data ?? []) as TicketFull[];
+    const stock = new Map<string, StockPropio>(
+      ((stockRes.data ?? []) as ({ ticket_id: string } & StockPropio)[]).map((v) => [
+        v.ticket_id,
+        { stock: Number(v.stock) || 0, vendidas: Number(v.vendidas) || 0, sin_cubrir: Number(v.sin_cubrir) || 0 },
+      ])
+    );
+    // Si no se pudo leer, `vendidas` queda sin dato y el form no deja tocar
+    // el stock: con 0 de más, guardar sin cambios bajaría lo disponible.
+    manual = ((manualRes.data ?? []) as TicketFull[]).map((t) =>
+      stockRes.error ? { ...t, vendidas: undefined } : conStockPropio(t, stock.get(t.id))
+    );
     syncRuns = (syncRes.data ?? []) as SyncRun[];
     portalCount = countRes.count ?? 0;
     portalComprables = comprablesRes.count ?? 0;
@@ -116,4 +134,14 @@ export default async function AdminEntradasPage() {
       <BottomNav />
     </main>
   );
+}
+
+type StockPropio = { stock: number; vendidas: number; sin_cubrir: number };
+
+// El stock de la fila se pisa con el de stock_propio: es el que se leyó en la
+// misma sentencia que las vendidas. Una entrada que se publicó entre las dos
+// consultas todavía no tiene dato: no tiene ventas.
+function conStockPropio(t: TicketFull, s: StockPropio | undefined): TicketFull {
+  if (!s) return { ...t, vendidas: 0, sin_cubrir: 0 };
+  return { ...t, stock: s.stock, vendidas: s.vendidas, sin_cubrir: s.sin_cubrir };
 }

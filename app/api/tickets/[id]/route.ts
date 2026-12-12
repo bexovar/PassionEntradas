@@ -4,7 +4,14 @@ import { refrescarTienda } from "@/lib/refrescar-tienda";
 import { createServerSupabase, createAdminSupabase } from "@/lib/supabase/server";
 import { ERROR_MONEDA, formatFecha, parseMoneda } from "@/lib/operaciones";
 import { getRol } from "@/lib/auth";
-import { isMock, mockDeleteManual, mockListManual, mockUpdateManual } from "@/lib/mock-db";
+import {
+  isMock,
+  mockBorrarEntradaPropia,
+  mockEditarEntradaPropia,
+  mockListManual,
+  mockUpdateManual,
+} from "@/lib/mock-db";
+import { errorBorrarConPedidos, errorTotalMenorAVendidas } from "@/lib/stock";
 import { parsePrecio } from "@/lib/precios";
 import { actorDe, actorDemo, registrarActividad, type Actor, type NuevaActividad } from "@/lib/actividad";
 
@@ -48,7 +55,17 @@ export async function PATCH(
   const ciudad = String(t.ciudad ?? "").trim();
   const categoria = String(t.categoria ?? "").trim();
   const fecha = String(t.fecha ?? "").trim();
-  const stock = Math.trunc(Number(t.stock));
+  // TKT-33: se edita el stock TOTAL (disponibles + vendidas), no lo
+  // disponible: lo disponible lo calcula la base contra las vendidas del
+  // momento. Una pestaña con el panel anterior todavía manda `stock` (lo
+  // disponible de su foto, que es justo lo que pisaba las ventas): se frena.
+  if (t.stock_total === undefined) {
+    return NextResponse.json(
+      { error: "El panel se actualizó: recargá la página para editar la entrada" },
+      { status: 409 }
+    );
+  }
+  const total = String(t.stock_total ?? "").trim() === "" ? NaN : Number(t.stock_total);
   // Moneda de la entrada: pesos o dólares (el euro es solo de Passion).
   const moneda = parseMoneda(t.moneda);
   if (!moneda) return NextResponse.json({ error: ERROR_MONEDA }, { status: 400 });
@@ -96,9 +113,9 @@ export async function PATCH(
     }
     costo = null;
   }
-  // En edición se permite stock 0 (agotada pero visible "sin cupo"): puede
-  // pasar por el descuento automático al cerrar operaciones.
-  if (!Number.isFinite(stock) || stock < 0) {
+  // En edición el total puede ser igual a lo vendido (agotada pero visible
+  // "sin cupo"); menor, no (lo valida la base, que sabe cuántas se vendieron).
+  if (!Number.isInteger(total) || total < 0) {
     return NextResponse.json({ error: "Stock inválido" }, { status: 400 });
   }
 
@@ -125,50 +142,77 @@ export async function PATCH(
     ...(costo != null ? { precio_costo: costo } : {}),
     moneda_origen: moneda,
     moneda_final: moneda,
-    stock,
-    disponible: stock > 0,
+    // stock y disponible no van acá: los mueve el ajuste por total (abajo).
   };
-
-  // Lo que queda guardado, para comparar con el antes en el registro.
-  const nuevo: Nuevo = { evento, competicion, ciudad, categoria, fecha, precio, moneda, costo, stock };
 
   let row: unknown;
   // Valores previos, solo para el registro de actividad.
   let antes: Previa | null = null;
+  // Cómo quedó el stock: lo disponible, lo vendido, lo que había antes y los
+  // pedidos que habían quedado cortos y ahora se cubrieron.
+  let ajuste: AjusteHecho;
   if (isMock()) {
-    // mockUpdateManual cambia la fila en el lugar: copia antes de tocarla.
-    const previa = mockListManual().find((m) => m.id === id);
-    antes = previa ? { ...previa } : null;
-    const res = mockUpdateManual(id, patch);
-    if (!res) {
-      return NextResponse.json({ error: "No encontrada" }, { status: 404 });
-    }
-    row = res;
+    const res = mockEditarEntradaPropia(id, total, patch);
+    if (!res) return NextResponse.json({ error: "No encontrada" }, { status: 404 });
+    if (!res.ok) return NextResponse.json({ error: res.error }, { status: 400 });
+    antes = res.antes;
+    ajuste = res.ajuste;
+    row = { ...res.fila };
   } else {
+    // Todo en una transacción (migración 0060): los pedidos y la fila
+    // bloqueados, las vendidas del momento, las faltantes cubiertas y los
+    // datos y el stock en el mismo UPDATE. Si el total no alcanza para lo
+    // vendido, no se guarda nada.
     const admin = createAdminSupabase();
-    // Si la lectura falla se registra igual, sin el "antes".
-    const { data: previa } = await admin
-      .from("tickets")
-      .select(COLUMNAS_PREVIA)
-      .eq("id", id)
-      .eq("source", "manual")
-      .maybeSingle();
-    antes = (previa as Previa | null) ?? null;
-    const { data, error } = await admin
-      .from("tickets")
-      .update(patch)
-      .eq("id", id)
-      .eq("source", "manual")
-      .select("*")
-      .maybeSingle();
+    const { data, error } = await admin.rpc("editar_entrada_propia", {
+      p_id: id,
+      p_total: total,
+      p_campos: patch,
+    });
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      return NextResponse.json({ error: `No se pudo guardar la entrada: ${error.message}` }, { status: 500 });
     }
-    if (!data) {
-      return NextResponse.json({ error: "No encontrada" }, { status: 404 });
+    const r = data as RespuestaEdicion | null;
+    if (!r) return NextResponse.json({ error: "No encontrada" }, { status: 404 });
+    if ("error" in r) {
+      return NextResponse.json(
+        {
+          error:
+            r.error === "menor_a_vendidas" ? errorTotalMenorAVendidas(r.vendidas ?? 0) : "Stock inválido",
+        },
+        { status: 400 }
+      );
     }
-    row = data;
+    antes = r.antes;
+    ajuste = {
+      stock_antes: r.stock_antes,
+      stock: r.stock,
+      vendidas: r.vendidas,
+      cubiertas: r.cubiertas ?? [],
+      sin_cubrir: r.sin_cubrir ?? 0,
+    };
+    row = r.fila;
   }
+  // El panel muestra las vendidas y las pedidas sin cubrir junto al total.
+  row = { ...(row as object), vendidas: ajuste.vendidas, sin_cubrir: ajuste.sin_cubrir };
+
+  // Lo que queda guardado, para comparar con el antes en el registro.
+  const nuevo: Nuevo = {
+    evento,
+    competicion,
+    ciudad,
+    categoria,
+    fecha,
+    precio,
+    moneda,
+    costo,
+    stock: ajuste.stock,
+    stock_antes: ajuste.stock_antes,
+    total,
+    vendidas: ajuste.vendidas,
+    cubiertas: ajuste.cubiertas,
+    sin_cubrir: ajuste.sin_cubrir,
+  };
 
   // El mapa es del evento: se aplica a todos sus sectores propios.
   if (tocaMapa) {
@@ -226,35 +270,28 @@ export async function DELETE(
   // igual); null = no había una propia con ese id (no se borró nada).
   let borrada: Previa | null | undefined;
   if (isMock()) {
-    const previa = mockListManual().find((m) => m.id === id);
-    borrada = previa ? { ...previa } : undefined;
-    if (!mockDeleteManual(id)) {
-      return NextResponse.json({ error: "No encontrada" }, { status: 404 });
-    }
+    const res = mockBorrarEntradaPropia(id);
+    if (!res) return NextResponse.json({ error: "No encontrada" }, { status: 404 });
+    if (!res.ok) return NextResponse.json({ error: errorBorrarConPedidos(res.pedidos) }, { status: 409 });
+    borrada = res.borrada;
   } else {
-    const admin = createAdminSupabase();
-    const { data: previa, error: errPrevia } = await admin
-      .from("tickets")
-      .select(COLUMNAS_PREVIA)
-      .eq("id", id)
-      .eq("source", "manual")
-      .maybeSingle();
-    borrada = errPrevia ? undefined : ((previa as Previa | null) ?? null);
-    const { data: borradas, error } = await admin
-      .from("tickets")
-      .delete()
-      .eq("id", id)
-      .eq("source", "manual")
-      .select("id");
+    // En la base (migración 0060): no se borra si algún pedido abierto la
+    // tiene tomada; cancelarlo después devolvía stock a una fila inexistente.
+    const { data, error } = await createAdminSupabase().rpc("borrar_entrada_propia", { p_id: id });
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
-    // Ninguna fila borrada (no existía o ya la habían borrado): nada que registrar.
-    if (!borradas?.length) borrada = null;
+    const r = data as { borrada: Previa } | { error: "con_pedidos"; codigos: string[] } | null;
+    if (!r) return NextResponse.json({ error: "No encontrada" }, { status: 404 });
+    if ("error" in r) {
+      return NextResponse.json(
+        { error: errorBorrarConPedidos((r.codigos ?? []).map((code) => ({ code }))) },
+        { status: 409 }
+      );
+    }
+    borrada = r.borrada;
   }
 
-  // La tienda pública es ISR: sin esto, la entrada borrada sigue apareciendo
-  // hasta la revalidación de fondo. También en mock (flujo local completo).
   refrescarTienda();
 
   if (borrada !== null) {
@@ -304,9 +341,6 @@ type Previa = {
   proveedor?: string | null;
 };
 
-const COLUMNAS_PREVIA =
-  "evento, competicion, ciudad, categoria, fecha, precio_final, precio_costo, moneda_final, stock, imagen_url, proveedor";
-
 type Nuevo = {
   evento: string;
   competicion: string;
@@ -317,7 +351,39 @@ type Nuevo = {
   moneda: string;
   // null = no vino en el body: el costo guardado no se tocó.
   costo: number | null;
+  // Disponible que quedó, el que había (leído con la fila bloqueada), el
+  // total cargado y las vendidas del momento (TKT-33).
   stock: number;
+  stock_antes: number | null;
+  total: number;
+  vendidas: number;
+  // Pedidos que habían quedado cortos (sobreventa) y este stock cubrió, y lo
+  // que todavía les falta.
+  cubiertas: Cubierta[];
+  sin_cubrir: number;
+};
+
+type Cubierta = { op: string; code: string | null; cantidad: number };
+
+// Lo que devuelve editar_entrada_propia (migración 0060).
+type RespuestaEdicion =
+  | {
+      antes: Previa;
+      fila: Record<string, unknown>;
+      stock_antes: number | null;
+      stock: number;
+      vendidas: number;
+      cubiertas: Cubierta[] | null;
+      sin_cubrir: number | null;
+    }
+  | { error: "menor_a_vendidas" | "total_invalido"; vendidas?: number };
+
+type AjusteHecho = {
+  stock_antes: number | null;
+  stock: number;
+  vendidas: number;
+  cubiertas: Cubierta[];
+  sin_cubrir: number;
 };
 
 function monto(n: number | null | undefined, moneda: string | null | undefined): string {
@@ -334,6 +400,21 @@ function dia(f: string | null | undefined): string | null {
 function nombreEntrada(t: { evento?: string | null; fecha?: string | null; categoria?: string | null }): string {
   const d = dia(t.fecha);
   return [`${t.evento || "Entrada"}${d ? ` (${formatFecha(d)})` : ""}`, t.categoria].filter(Boolean).join(" · ");
+}
+
+// "cubrió 2 que faltaban de P-0042"
+function textoCubiertas(cs: Cubierta[]): string {
+  return cs
+    .map((c) => `cubrió ${c.cantidad} ${c.cantidad === 1 ? "que faltaba" : "que faltaban"} de ${c.code ?? "un pedido"}`)
+    .join(", ");
+}
+
+// "16 (2 vendidas, 14 disponibles)"; sin ventas, solo el total.
+function detalleStock(n: { total: number; vendidas: number; stock: number }): string {
+  if (n.vendidas <= 0) return String(n.total);
+  return `${n.total} (${n.vendidas} ${n.vendidas === 1 ? "vendida" : "vendidas"}, ${n.stock} ${
+    n.stock === 1 ? "disponible" : "disponibles"
+  })`;
 }
 
 // En la demo el mapa es una data URL enorme: no aporta en el detalle.
@@ -367,7 +448,7 @@ function actividadEdicion(
   if (!antes) {
     return {
       ...base,
-      resumen: `Editó la entrada ${nombre}: ${monto(nuevo.precio, nuevo.moneda)}, stock ${nuevo.stock}`,
+      resumen: `Editó la entrada ${nombre}: ${monto(nuevo.precio, nuevo.moneda)}, stock total ${detalleStock(nuevo)}`,
       detalle: { despues: nuevo, ...(mapa.toca ? { mapa: urlMapa(mapa.url) } : {}), sin_antes: true, ...notas },
     };
   }
@@ -405,10 +486,20 @@ function actividadEdicion(
       partes.push(`costo ${monto(costoAntes, monedaAntes)} → ${monto(nuevo.costo, nuevo.moneda)}`);
     }
   }
-  const stockAntes = antes.stock ?? null;
-  if (stockAntes !== nuevo.stock) {
-    cambios.stock = { antes: stockAntes, despues: nuevo.stock };
-    partes.push(`stock ${stockAntes ?? "—"} → ${nuevo.stock}`);
+  // El total de antes = lo disponible de ese momento + las vendidas de ese
+  // momento (las de ahora menos las que este ajuste les dio a pedidos
+  // cortos). Si no cambió, lo disponible tampoco (las ventas mueven las dos
+  // cosas juntas).
+  const cubiertas = nuevo.cubiertas.reduce((a, c) => a + c.cantidad, 0);
+  const totalAntes = nuevo.stock_antes == null ? null : nuevo.stock_antes + nuevo.vendidas - cubiertas;
+  if (totalAntes !== nuevo.total) {
+    cambios.stock = { antes: nuevo.stock_antes, despues: nuevo.stock };
+    cambios.stock_total = { antes: totalAntes, despues: nuevo.total };
+    partes.push(`stock total ${totalAntes ?? "—"} → ${detalleStock(nuevo)}`);
+  }
+  if (nuevo.cubiertas.length > 0) {
+    cambios.cubiertas = { antes: null, despues: nuevo.cubiertas };
+    partes.push(textoCubiertas(nuevo.cubiertas));
   }
   if (mapa.toca && (antes.imagen_url ?? null) !== (mapa.url ?? null)) {
     cambios.mapa = { antes: urlMapa(antes.imagen_url), despues: urlMapa(mapa.url) };
