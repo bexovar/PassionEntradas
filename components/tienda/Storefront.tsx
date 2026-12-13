@@ -8,6 +8,7 @@
 
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { compararAZ } from "@/lib/orden";
+import { plano } from "@/lib/combo";
 import { createPortal } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -858,6 +859,20 @@ function uniqueOptions(
 // A nivel módulo (no adentro del render): definido adentro, React lo veía
 // como un componente NUEVO en cada render y remontaba los <select>,
 // perdiendo el foco mientras se tipeaba en el buscador.
+// La categoría de un link (el carrusel de la home, TKT-27) escrita como en
+// el catálogo, sin distinguir acentos ni mayúsculas. Si hoy no tiene eventos
+// queda igual: la tienda muestra "no hay resultados".
+function categoriaDelLink(cat: string | null, events: { comp: string }[]): string {
+  if (!cat) return "*";
+  return events.find((e) => plano(e.comp) === plano(cat))?.comp ?? cat;
+}
+
+// El filtro elegido siempre está entre las opciones (aunque se haya quedado
+// sin eventos), así el select no muestra "Todas" filtrando otra cosa.
+function conActual(opts: { value: string; label: string }[], cat: string) {
+  return cat === "*" || opts.some((o) => o.value === cat) ? opts : [...opts, { value: cat, label: cat }];
+}
+
 function Select({
   id,
   label,
@@ -902,14 +917,14 @@ export function StorefrontCatalog({ catalogo }: { catalogo: CatalogoCompacto }) 
     () => buildEvents(desempacarCatalogo<Ticket>(catalogo)),
     [catalogo]
   );
-  const [state, setState] = useState<FilterState>({
-    cat: params.get("cat") || "*",
+  const [state, setState] = useState<FilterState>(() => ({
+    cat: categoriaDelLink(params.get("cat"), events),
     lugar: params.get("lugar") || "*",
     mes: params.get("mes") || "*",
     q: params.get("q") || "",
     evento: params.get("ev") || "",
     comp: params.get("c") || "",
-  });
+  }));
 
   // Los filtros responden al toque (selects e input usan `state`) y la lista
   // se recalcula con la versión diferida: React la arma en segundo plano y
@@ -922,7 +937,9 @@ export function StorefrontCatalog({ catalogo }: { catalogo: CatalogoCompacto }) 
       if (filtro.evento) {
         return ev.evento === filtro.evento && (!filtro.comp || ev.comp === filtro.comp);
       }
-      if (filtro.cat !== "*" && ev.comp !== filtro.cat) return false;
+      // Sin distinguir acentos ni mayúsculas: el link del carrusel de la home
+      // (TKT-27) trae la categoría como la guardó el panel.
+      if (filtro.cat !== "*" && plano(ev.comp) !== plano(filtro.cat)) return false;
       if (filtro.lugar !== "*" && ev.lugar !== filtro.lugar) return false;
       if (filtro.mes !== "*" && ev.mes !== filtro.mes) return false;
       if (filtro.q) {
@@ -980,10 +997,10 @@ export function StorefrontCatalog({ catalogo }: { catalogo: CatalogoCompacto }) 
   // cientos de eventos en CADA tecla era buena parte de lo que trababa el buscador.
   const { catOpts, lugarOpts, mesOpts } = useMemo(
     () => ({
-      catOpts: [
-        { value: "*", label: t.todasCategorias },
-        ...uniqueOptions(events, (e) => ({ key: e.comp, label: e.comp }), true),
-      ],
+      catOpts: conActual(
+        [{ value: "*", label: t.todasCategorias }, ...uniqueOptions(events, (e) => ({ key: e.comp, label: e.comp }), true)],
+        state.cat
+      ),
       lugarOpts: [
         { value: "*", label: t.todosLugares },
         ...uniqueOptions(events, (e) => ({ key: e.lugar, label: e.lugar }), true),
@@ -994,7 +1011,7 @@ export function StorefrontCatalog({ catalogo }: { catalogo: CatalogoCompacto }) 
         ...uniqueOptions(events, (e) => ({ key: e.mes, label: mesLabelLang(e.mes, lang) }), false),
       ],
     }),
-    [events, lang, t]
+    [events, lang, t, state.cat]
   );
   const filtrando =
     state.cat !== "*" || state.lugar !== "*" || state.mes !== "*" || !!state.q || !!state.evento;

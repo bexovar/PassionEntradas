@@ -159,11 +159,12 @@ async function leerConfigTienda(): Promise<ConfigTienda> {
 
 // Carrusel de la home (tabla carrusel_home, lo arma el admin a mano). Si no
 // se puede leer, el carrusel no se muestra: la home no se rompe por eso.
-// Devuelve solo lo que se muestra (lib/carrusel: con foto, sin vencidas, 8).
+// Devuelve solo lo que se muestra (lib/carrusel: con foto, hasta 8). Las
+// tarjetas son por categoría y no vencen (TKT-27).
 export async function fetchCarrusel(): Promise<TarjetaCarrusel[]> {
   if (modoDemo()) {
     const { mockListCarrusel } = await import("@/lib/mock-db");
-    return tarjetasVisibles(mockListCarrusel(), hoyArgentina(), true);
+    return tarjetasVisibles(mockListCarrusel(), true);
   }
   try {
     return tarjetasVisibles(await carruselCacheado());
@@ -178,11 +179,11 @@ const carruselCacheado = unstable_cache(
   async (): Promise<TarjetaCarrusel[]> => {
     const { data, error } = await createPublicSupabase()
       .from("carrusel_home")
-      .select("id, nombre, categoria, mes, imagen_url, orden");
+      .select("id, categoria, imagen_url, orden");
     if (error) throw new Error(error.message);
-    return (data ?? []) as TarjetaCarrusel[];
+    return (data ?? []).map((t) => ({ ...t, nombre: null, mes: null })) as TarjetaCarrusel[];
   },
-  ["carrusel-home-v1"],
+  ["carrusel-home-v2"],
   { revalidate: 300, tags: [TAG_CATALOGO] }
 );
 

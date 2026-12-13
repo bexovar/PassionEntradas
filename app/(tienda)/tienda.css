@@ -1562,11 +1562,12 @@ html:has(.lp-modal[open]) { overflow: hidden; }
 .lp-cc-foto { position: relative; display: block; aspect-ratio: 4 / 3; overflow: hidden; background: var(--ink); }
 .lp-cc-img { display: block; width: 100%; height: 100%; object-fit: cover; }
 
-/* Fecha y competencia en una fila; el nombre abajo, a todo el ancho del
-   talón, así una palabra larga ("Libertadores") no se parte al medio. */
+/* La categoría a todo el ancho del talón (así una palabra larga,
+   "Libertadores", no se parte al medio) y abajo el llamado a tocarla. Desde
+   TKT-27 la tarjeta no lleva fecha. */
 .lp-cc-stub {
-  position: relative; flex: 1; display: grid; grid-template-columns: auto minmax(0, 1fr);
-  align-items: center; gap: 10px 12px;
+  position: relative; flex: 1; display: grid; grid-template-columns: minmax(0, 1fr);
+  align-content: center; gap: 8px;
   padding: 18px 14px 16px; border-top: 2px dashed var(--ink);
 }
 /* Muescas: asoman ~8px por lado, así entre dos tarjetas queda aire (gap 26px). */

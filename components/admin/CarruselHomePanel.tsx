@@ -3,62 +3,37 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Combo from "@/components/admin/Combo";
 import EncuadreFoto from "@/components/admin/EncuadreFoto";
-import { compararAZ } from "@/lib/orden";
 import { MIN_RECORTE } from "@/lib/encuadre";
 import { plano, type OpcionCombo } from "@/lib/combo";
 import {
   estadoTarjeta,
   MAX_CARRUSEL,
   MAX_CATEGORIA,
-  MAX_NOMBRE,
-  mesLegible,
   MIN_CARRUSEL,
   type EstadoTarjeta,
-  type EventoCatalogo,
   type TarjetaCarrusel,
 } from "@/lib/carrusel";
 
-// Carrusel de eventos de la home pública (TKT-12). Curado a mano: lo que se
-// carga acá es lo que se ve al final de la home, en este orden. El evento se
-// elige de los que ya están en el catálogo (completa competición y mes) o se
-// escribe uno que no esté; la tarjeta guarda una copia, editable. Cada foto
-// se encuadra a 4:3 antes de subir (EncuadreFoto). Los cambios se ven en la
-// home sin desplegar.
+// Carrusel de la home pública (TKT-12, TKT-27). Curado a mano: lo que se
+// carga acá es lo que se ve al final de la home, en este orden. Cada tarjeta
+// es una categoría del catálogo con su foto: no vence, se queda hasta que
+// alguien la saque. Cada foto se encuadra a 4:3 antes de subir
+// (EncuadreFoto). Los cambios se ven en la home sin desplegar.
 
 const ESTADO: Record<EstadoTarjeta, { texto: string; clase: string }> = {
   visible: { texto: "Se muestra", clase: "bg-emerald-50 text-emerald-800" },
   sin_foto: { texto: "Sin foto, no se muestra", clase: "bg-amber-50 text-amber-800" },
-  vencida: { texto: "Ya pasó, no se muestra", clase: "bg-canvas text-[#4A4E5E]" },
 };
-
-// Sugerencias extra para la categoría, por si el catálogo no las tiene (se
-// puede escribir cualquiera).
-const CATEGORIAS = ["Fútbol europeo", "Fórmula 1", "Champions League", "Mundial 2026", "Copa Libertadores", "Shows"];
-
-type Datos = { nombre: string; categoria: string; mes: string };
-const VACIO: Datos = { nombre: "", categoria: "", mes: "" };
 
 // Foto elegida que falta encuadrar: para una tarjeta existente (id) o para
 // la nueva (id null).
-type Encuadrando = { id: string | null; archivo: File; nombre: string; categoria: string };
-
-// "11 nov 2026" (el día del evento viene como día UTC).
-function diaCorto(fecha: string): string {
-  const d = new Date(`${fecha}T12:00:00Z`);
-  if (Number.isNaN(d.getTime())) return "";
-  return d
-    .toLocaleDateString("es-AR", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })
-    .replace(/\./g, "");
-}
+type Encuadrando = { id: string | null; archivo: File; categoria: string };
 
 export default function CarruselHomePanel({
-  eventos = [],
-  competiciones = [],
+  categorias = [],
 }: {
-  // Eventos vigentes del catálogo, para elegir en vez de escribir.
-  eventos?: EventoCatalogo[];
-  // Competiciones del catálogo, para la categoría.
-  competiciones?: string[];
+  // Las categorías del catálogo: las únicas que se pueden elegir.
+  categorias?: string[];
 }) {
   const [tarjetas, setTarjetas] = useState<TarjetaCarrusel[]>([]);
   const [cargando, setCargando] = useState(true);
@@ -67,12 +42,12 @@ export default function CarruselHomePanel({
   const [demo, setDemo] = useState(false);
   const [aviso, setAviso] = useState<{ tipo: "ok" | "error"; msg: string } | null>(null);
   const [ocupado, setOcupado] = useState(false);
-  const [nueva, setNueva] = useState<Datos>(VACIO);
+  const [nueva, setNueva] = useState("");
   const [fotoNueva, setFotoNueva] = useState<{ blob: Blob; url: string } | null>(null);
-  const [editando, setEditando] = useState<{ id: string; datos: Datos } | null>(null);
+  const [editando, setEditando] = useState<{ id: string; categoria: string } | null>(null);
   const [encuadrando, setEncuadrando] = useState<Encuadrando | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  const destino = useRef<{ id: string | null; nombre: string; categoria: string } | null>(null);
+  const destino = useRef<{ id: string | null; categoria: string } | null>(null);
 
   useEffect(() => {
     fetch("/api/carrusel")
@@ -94,34 +69,23 @@ export default function CarruselHomePanel({
     [fotoNueva]
   );
 
-  const opcionesEvento = useMemo<OpcionCombo<EventoCatalogo>[]>(
-    () =>
-      eventos.map((e) => ({
-        clave: e.clave,
-        texto: e.nombre,
-        detalle: [e.categoria, e.fecha ? diaCorto(e.fecha) : "sin fecha"].filter(Boolean).join(" · "),
-        valor: e,
-      })),
-    [eventos]
-  );
-  const opcionesCategoria = useMemo<OpcionCombo<string>[]>(() => {
-    // Sin repetir "Formula 1" y "Fórmula 1": queda la primera, la del catálogo.
-    const todas = new Map<string, string>();
-    for (const c of [...competiciones, ...tarjetas.map((t) => t.categoria), ...CATEGORIAS]) {
-      const limpia = c.trim();
-      if (limpia && !todas.has(plano(limpia))) todas.set(plano(limpia), limpia);
-    }
-    return Array.from(todas.values())
-      .sort(compararAZ)
+  // Solo las del catálogo, y sin las que ya tienen tarjeta.
+  const conTarjeta = useMemo(() => new Set(tarjetas.map((t) => plano(t.categoria))), [tarjetas]);
+  const opcionesPara = (propia: string | null): OpcionCombo<string>[] =>
+    categorias
+      .filter((c) => !conTarjeta.has(plano(c)) || (propia != null && plano(c) === plano(propia)))
       .map((c) => ({ clave: c, texto: c, valor: c }));
-  }, [competiciones, tarjetas]);
+  // La escrita, si es del catálogo (o la que la tarjeta ya tenía).
+  const valida = (c: string, propia: string | null = null) =>
+    !!c.trim() &&
+    (categorias.some((x) => plano(x) === plano(c)) || (propia != null && plano(propia) === plano(c)));
 
   const ordenadas = [...tarjetas].sort((a, b) => a.orden - b.orden);
-  const estados = new Map(ordenadas.map((t) => [t.id, estadoTarjeta(t, undefined, demo)]));
+  const estados = new Map(ordenadas.map((t) => [t.id, estadoTarjeta(t, demo)]));
   const visibles = Math.min(MAX_CARRUSEL, ordenadas.filter((t) => estados.get(t.id) === "visible").length);
   const lleno = tarjetas.length >= MAX_CARRUSEL;
 
-  function elegirFoto(d: { id: string | null; nombre: string; categoria: string }) {
+  function elegirFoto(d: { id: string | null; categoria: string }) {
     destino.current = d;
     input.current?.click();
   }
@@ -182,20 +146,18 @@ export default function CarruselHomePanel({
   async function agregar(ev: React.FormEvent) {
     ev.preventDefault();
     const form = new FormData();
-    form.append("nombre", nueva.nombre);
-    form.append("categoria", nueva.categoria);
-    form.append("mes", nueva.mes);
+    form.append("categoria", nueva);
     if (fotoNueva) form.append("archivo", archivoDe(fotoNueva.blob));
     const data = await pedir("POST", form, false);
     if (data?.tarjeta) {
       setTarjetas((prev) => [...prev, data.tarjeta]);
-      setNueva(VACIO);
+      setNueva("");
       setFotoNueva(null);
       setAviso({
         tipo: "ok",
         msg: fotoNueva
-          ? "Evento sumado. La home se actualiza en unos segundos."
-          : "Evento sumado. Falta la foto: sin foto no se muestra.",
+          ? "Categoría sumada. La home se actualiza en unos segundos."
+          : "Categoría sumada. Falta la foto: sin foto no se muestra.",
       });
     }
   }
@@ -203,7 +165,7 @@ export default function CarruselHomePanel({
   async function guardarEdicion(ev: React.FormEvent) {
     ev.preventDefault();
     if (!editando) return;
-    const data = await pedir("PATCH", JSON.stringify({ id: editando.id, ...editando.datos }));
+    const data = await pedir("PATCH", JSON.stringify({ id: editando.id, categoria: editando.categoria }));
     if (data?.tarjeta) {
       setTarjetas((prev) => prev.map((t) => (t.id === data.tarjeta.id ? data.tarjeta : t)));
       setEditando(null);
@@ -217,60 +179,34 @@ export default function CarruselHomePanel({
   }
 
   async function sacar(t: TarjetaCarrusel) {
-    if (!window.confirm(`¿Sacar «${t.nombre}» del carrusel?`)) return;
+    if (!window.confirm(`¿Sacar «${t.categoria}» del carrusel?`)) return;
     const data = await pedir("DELETE", JSON.stringify({ ids: [t.id] }));
     if (data) {
       setTarjetas((prev) => prev.filter((x) => x.id !== t.id));
-      setAviso({ tipo: "ok", msg: "Evento sacado del carrusel." });
+      setAviso({ tipo: "ok", msg: "Tarjeta sacada del carrusel." });
     }
   }
 
   const campo = "h-10 w-full rounded-lg border border-line bg-white px-3 text-sm focus:border-brand focus:outline-none";
 
-  // Función de render (no componente): así los inputs no se remontan al tipear.
-  function camposDe(d: Datos, set: (d: Datos) => void) {
+  // Función de render (no componente): así el input no se remonta al tipear.
+  function campoCategoria(valor: string, set: (c: string) => void, propia: string | null) {
     return (
-      <div className="grid gap-3 sm:grid-cols-[2fr_1.4fr_1fr]">
-        <label className="grid gap-1 text-xs font-medium text-[#4A4E5E]">
-          Evento
-          {/* Uno del catálogo completa competición y mes; también se puede
-              escribir uno que no esté. */}
-          <Combo
-            value={d.nombre}
-            onChange={(nombre) => set({ ...d, nombre })}
-            onElegir={(o) =>
-              set({ nombre: o.valor.nombre, categoria: o.valor.categoria || d.categoria, mes: o.valor.mes ?? d.mes })
-            }
-            opciones={opcionesEvento}
-            inputCls={campo}
-            maxLength={MAX_NOMBRE}
-            required
-            placeholder={eventos.length ? "Elegí del catálogo o escribí uno" : "Ej. Final de la Champions"}
-          />
-        </label>
-        <label className="grid gap-1 text-xs font-medium text-[#4A4E5E]">
-          Competencia o categoría
-          <Combo
-            value={d.categoria}
-            onChange={(categoria) => set({ ...d, categoria })}
-            opciones={opcionesCategoria}
-            inputCls={campo}
-            maxLength={MAX_CATEGORIA}
-            required
-            placeholder="Elegí o escribí una nueva"
-          />
-        </label>
-        <label className="grid gap-1 text-xs font-medium text-[#4A4E5E]">
-          Mes y año
-          <input
-            className={campo}
-            type="month"
-            value={d.mes.slice(0, 7)}
-            required
-            onChange={(e) => set({ ...d, mes: e.target.value })}
-          />
-        </label>
-      </div>
+      <label className="grid gap-1 text-xs font-medium text-[#4A4E5E]">
+        Categoría
+        <Combo
+          value={valor}
+          onChange={set}
+          opciones={opcionesPara(propia)}
+          inputCls={campo}
+          maxLength={MAX_CATEGORIA}
+          required
+          placeholder={categorias.length ? "Elegí una del catálogo" : "El catálogo no tiene categorías"}
+        />
+        {valor.trim() && !valida(valor, propia) && (
+          <span className="text-[11px] font-normal text-red-700">Elegí una categoría del catálogo.</span>
+        )}
+      </label>
     );
   }
 
@@ -278,16 +214,16 @@ export default function CarruselHomePanel({
     <section className="card-shadow mt-6 overflow-hidden rounded-2xl" data-editando={encuadrando || editando ? "" : undefined}>
       <div className="surface-ink punch-b px-5 py-4 text-white">
         <p className="text-[10px] font-medium uppercase tracking-[0.25em] text-white/50">Home pública</p>
-        <h2 className="mt-0.5 font-display text-lg font-bold tracking-tight">Carrusel de eventos</h2>
+        <h2 className="mt-0.5 font-display text-lg font-bold tracking-tight">Carrusel de categorías</h2>
       </div>
       <div className="punch-t bg-white">
         <div className="perf-line-light mx-5" />
         <div className="space-y-4 p-5">
           <p className="text-sm text-[#4A4E5E]">
             Lo que cargues acá es lo que se ve al final de la home, en este orden: entre {MIN_CARRUSEL} y{" "}
-            {MAX_CARRUSEL} eventos con foto, nombre, competencia y mes. No sale del inventario y no lleva precios.{" "}
-            <b>Sin foto no se muestra</b>, y el de un mes que ya pasó tampoco. Los cambios se ven en la home sin
-            desplegar.
+            {MAX_CARRUSEL} categorías del catálogo, cada una con su foto. No vencen: una tarjeta se queda hasta que la
+            saques, aunque su categoría se quede sin eventos. Tocarla abre la tienda filtrada por esa categoría.{" "}
+            <b>Sin foto no se muestra.</b> Los cambios se ven en la home sin desplegar.
           </p>
           <p className="text-xs text-muted">
             Conviene foto genérica (un estadio lleno, una largada, un escenario) antes que escudos o jugadores: esas
@@ -322,7 +258,7 @@ export default function CarruselHomePanel({
           {cargando ? (
             <p className="text-sm text-muted">Cargando…</p>
           ) : ordenadas.length === 0 ? (
-            <p className="text-sm text-muted">Todavía no hay eventos en el carrusel: la home no lo muestra.</p>
+            <p className="text-sm text-muted">Todavía no hay tarjetas en el carrusel: la home no lo muestra.</p>
           ) : (
             <ol className="divide-y divide-line rounded-xl border border-line">
               {ordenadas.map((t, i) => {
@@ -333,7 +269,7 @@ export default function CarruselHomePanel({
                     <span className="w-5 pt-1 text-center font-mono text-xs text-muted">{i + 1}</span>
                     <button
                       type="button"
-                      onClick={() => elegirFoto({ id: t.id, nombre: t.nombre, categoria: t.categoria })}
+                      onClick={() => elegirFoto({ id: t.id, categoria: t.categoria })}
                       disabled={ocupado}
                       title={t.imagen_url ? "Cambiar la foto" : "Agregar foto"}
                       className="relative flex aspect-[4/3] w-28 shrink-0 items-center justify-center overflow-hidden rounded-md border border-line bg-canvas text-xs font-semibold text-muted hover:border-brand hover:text-brand disabled:opacity-50"
@@ -347,11 +283,11 @@ export default function CarruselHomePanel({
                     </button>
                     {enEdicion ? (
                       <form className="min-w-0 flex-1 space-y-2" onSubmit={guardarEdicion}>
-                        {camposDe(editando.datos, (datos) => setEditando({ id: t.id, datos }))}
+                        {campoCategoria(editando.categoria, (categoria) => setEditando({ id: t.id, categoria }), t.categoria)}
                         <div className="flex gap-2">
                           <button
                             type="submit"
-                            disabled={ocupado}
+                            disabled={ocupado || !valida(editando.categoria, t.categoria)}
                             className="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
                           >
                             Guardar
@@ -367,11 +303,12 @@ export default function CarruselHomePanel({
                       </form>
                     ) : (
                       <div className="min-w-0 flex-1">
-                        <p className="font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-brand">
-                          {t.categoria}
-                        </p>
-                        <p className="font-semibold leading-tight">{t.nombre}</p>
-                        <p className="mt-0.5 text-xs text-muted">{mesLegible(t.mes).completo}</p>
+                        <p className="font-semibold leading-tight">{t.categoria}</p>
+                        {!categorias.some((c) => plano(c) === plano(t.categoria)) && (
+                          <p className="mt-0.5 text-xs text-muted">
+                            Hoy sin eventos en el catálogo: la tienda va a mostrar «no hay resultados».
+                          </p>
+                        )}
                         <span
                           className={`mt-1.5 inline-block rounded px-1.5 py-0.5 text-[11px] font-medium ${ESTADO[estado].clase}`}
                         >
@@ -398,9 +335,7 @@ export default function CarruselHomePanel({
                           ↓
                         </button>
                         <button
-                          onClick={() =>
-                            setEditando({ id: t.id, datos: { nombre: t.nombre, categoria: t.categoria, mes: t.mes } })
-                          }
+                          onClick={() => setEditando({ id: t.id, categoria: t.categoria })}
                           disabled={ocupado}
                           className="h-8 rounded border border-line px-2 text-xs hover:bg-canvas disabled:opacity-30"
                         >
@@ -424,15 +359,15 @@ export default function CarruselHomePanel({
 
           {!cargando &&
             (lleno ? (
-              <p className="text-xs text-muted">Ya hay {MAX_CARRUSEL} eventos: sacá uno para sumar otro.</p>
+              <p className="text-xs text-muted">Ya hay {MAX_CARRUSEL} tarjetas: sacá una para sumar otra.</p>
             ) : (
               <form className="space-y-3 rounded-xl border border-dashed border-line p-4" onSubmit={agregar}>
-                <p className="text-sm font-semibold">Sumar un evento</p>
-                {camposDe(nueva, setNueva)}
+                <p className="text-sm font-semibold">Sumar una categoría</p>
+                {campoCategoria(nueva, setNueva, null)}
                 <div className="flex flex-wrap items-center gap-3">
                   <button
                     type="button"
-                    onClick={() => elegirFoto({ id: null, nombre: nueva.nombre, categoria: nueva.categoria })}
+                    onClick={() => elegirFoto({ id: null, categoria: nueva })}
                     disabled={ocupado}
                     className="relative flex aspect-[4/3] w-28 items-center justify-center overflow-hidden rounded-md border-2 border-dashed border-line text-xs font-semibold text-muted hover:border-brand hover:text-brand disabled:opacity-40"
                   >
@@ -445,7 +380,7 @@ export default function CarruselHomePanel({
                   </button>
                   <button
                     type="submit"
-                    disabled={ocupado}
+                    disabled={ocupado || !valida(nueva)}
                     className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
                   >
                     Sumar al carrusel
@@ -459,8 +394,8 @@ export default function CarruselHomePanel({
       {encuadrando && (
         <EncuadreFoto
           archivo={encuadrando.archivo}
-          competicion={encuadrando.categoria || "Competencia"}
-          evento={encuadrando.nombre || "Nombre del evento"}
+          competicion={encuadrando.categoria || "Categoría"}
+          evento={null}
           onListo={onEncuadrada}
           onCancelar={() => setEncuadrando(null)}
         />

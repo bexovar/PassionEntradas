@@ -1,7 +1,8 @@
-// Carrusel de eventos de la home (/), TKT-12. Curado a mano desde el panel:
-// no sale del inventario. Cada tarjeta es nombre, competencia o categoría,
-// mes y año, y una foto. Sin foto no hay tarjeta, y la de un mes que ya pasó
-// tampoco se muestra.
+// Carrusel de la home (/), TKT-12 y TKT-27. Curado a mano desde el panel: no
+// sale del inventario. Cada tarjeta es una categoría fija del catálogo
+// (Champions League, Fórmula 1, Mundial...) con una foto y un orden. No
+// vence: se queda hasta que alguien la saque, aunque su categoría se quede
+// sin eventos. Sin foto no se muestra.
 //
 // La home es pública y la tienda es privada: de acá NUNCA sale un precio, un
 // stock ni una disponibilidad. La tarjeta no tiene dónde guardarlos.
@@ -12,10 +13,12 @@ import { compararAZ } from "@/lib/orden";
 
 export type TarjetaCarrusel = {
   id: string;
-  nombre: string;
+  // Solo las tarjetas de antes de TKT-27 (eventos puntuales); las nuevas, null.
+  // La home ya no lo muestra: la tarjeta es la categoría.
+  nombre: string | null;
   categoria: string;
-  // Primer día del mes del evento ("2026-11-01"): la tarjeta muestra mes y año.
-  mes: string;
+  // Idem: el mes de las tarjetas viejas. Ya no vence nada.
+  mes: string | null;
   // null = todavía sin foto (no se muestra en la home).
   imagen_url: string | null;
   orden: number;
@@ -28,27 +31,30 @@ export const MIN_CARRUSEL = 6;
 
 const porOrden = (a: TarjetaCarrusel, b: TarjetaCarrusel) => a.orden - b.orden || a.id.localeCompare(b.id);
 
-/** Ya pasó: el mes del evento es anterior al de hoy. El mes en curso sigue. */
-export function mesPasado(mes: string, hoy = hoyArgentina()): boolean {
-  return mes.slice(0, 7) < hoy.slice(0, 7);
-}
-
-export type EstadoTarjeta = "visible" | "sin_foto" | "vencida";
+export type EstadoTarjeta = "visible" | "sin_foto";
 
 /** Por qué una tarjeta se ve o no en la home (lo que muestra el panel). */
-export function estadoTarjeta(t: TarjetaCarrusel, hoy = hoyArgentina(), demo = false): EstadoTarjeta {
-  if (!fotoCarruselValida(t.imagen_url, demo)) return "sin_foto";
-  if (mesPasado(t.mes, hoy)) return "vencida";
-  return "visible";
+export function estadoTarjeta(t: TarjetaCarrusel, demo = false): EstadoTarjeta {
+  return fotoCarruselValida(t.imagen_url, demo) ? "visible" : "sin_foto";
 }
 
-/** Lo que llega a la home: en orden, con foto, sin las vencidas, hasta 8. */
-export function tarjetasVisibles(tarjetas: TarjetaCarrusel[], hoy = hoyArgentina(), demo = false): TarjetaCarrusel[] {
+/**
+ * Lo que llega a la home: en orden, con foto, hasta 8. Solo lo que muestra
+ * la tarjeta: la categoría y la foto (nada de nombre ni mes de las viejas).
+ */
+export function tarjetasVisibles(tarjetas: TarjetaCarrusel[], demo = false): TarjetaCarrusel[] {
   return [...tarjetas]
     .sort(porOrden)
-    .filter((t) => estadoTarjeta(t, hoy, demo) === "visible")
+    .filter((t) => estadoTarjeta(t, demo) === "visible")
     .slice(0, MAX_CARRUSEL)
-    .map((t) => ({ ...t, imagen_url: fotoCarruselValida(t.imagen_url, demo) }));
+    .map((t) => ({
+      id: t.id,
+      nombre: null,
+      categoria: t.categoria,
+      mes: null,
+      imagen_url: fotoCarruselValida(t.imagen_url, demo),
+      orden: t.orden,
+    }));
 }
 
 // Foto del carrusel: solo las subidas por el panel a nuestro bucket `carrusel`.
@@ -72,92 +78,47 @@ export function reordenar(tarjetas: TarjetaCarrusel[], id: string, dir: 1 | -1):
   return lista.map((t, orden) => ({ id: t.id, orden }));
 }
 
-export const MAX_NOMBRE = 120;
 export const MAX_CATEGORIA = 80;
 
-export type DatosTarjeta = Pick<TarjetaCarrusel, "nombre" | "categoria" | "mes">;
-
-/**
- * Lo que manda el panel: nombre, categoría y mes ("2026-11" o "2026-11-15").
- * Devuelve los datos limpios (mes al día 1) o el error para mostrar.
- */
-export function validarTarjeta(raw: {
-  nombre?: unknown;
-  categoria?: unknown;
-  mes?: unknown;
-}): { ok: true; value: DatosTarjeta } | { ok: false; error: string } {
-  const nombre = typeof raw.nombre === "string" ? raw.nombre.trim().replace(/\s+/g, " ") : "";
-  const categoria = typeof raw.categoria === "string" ? raw.categoria.trim().replace(/\s+/g, " ") : "";
-  const mesTxt = typeof raw.mes === "string" ? raw.mes.trim() : "";
-  if (!nombre) return { ok: false, error: "Falta el nombre del evento" };
-  if (nombre.length > MAX_NOMBRE) return { ok: false, error: `El nombre tiene más de ${MAX_NOMBRE} caracteres` };
-  if (!categoria) return { ok: false, error: "Falta la competencia o categoría" };
-  if (categoria.length > MAX_CATEGORIA) {
-    return { ok: false, error: `La categoría tiene más de ${MAX_CATEGORIA} caracteres` };
-  }
-  const m = /^(\d{4})-(\d{2})(?:-\d{2})?$/.exec(mesTxt);
-  const mesNum = m ? Number(m[2]) : 0;
-  if (!m || mesNum < 1 || mesNum > 12) return { ok: false, error: "Elegí el mes y el año" };
-  return { ok: true, value: { nombre, categoria, mes: `${m[1]}-${m[2]}-01` } };
-}
-
-// Un evento que ya está en el catálogo, para elegirlo en el form del panel:
-// al elegirlo se completan nombre, competición y mes. La tarjeta guarda una
-// copia (el carrusel sigue curado a mano: se puede editar o escribir otro).
-export type EventoCatalogo = {
-  clave: string;
-  nombre: string;
-  categoria: string;
-  // Primer día del mes ("2026-11-01"); null si el evento no tiene fecha.
-  mes: string | null;
-  // Día del evento ("2026-11-11"), para mostrarlo en la sugerencia.
-  fecha: string | null;
-};
+export type DatosTarjeta = Pick<TarjetaCarrusel, "categoria">;
 
 const normalizado = (s: string) => s.trim().replace(/\s+/g, " ");
 
 /**
- * Los eventos vigentes del catálogo, uno por nombre y día (un evento tiene una
- * fila por sector): por fecha y, el mismo día, por nombre; los sin fecha al
- * final. `hoy` es el día argentino ("2026-10-31"): los anteriores no entran.
+ * Lo que manda el panel: la categoría, que tiene que ser una del catálogo
+ * (se guarda escrita como en el catálogo). Al editar, la categoría que la
+ * tarjeta ya tenía se acepta aunque se haya quedado sin eventos: la tarjeta
+ * no se borra sola. No puede haber dos tarjetas de la misma categoría.
  */
-export function eventosParaCarrusel(
-  tickets: { evento: string | null; competicion: string | null; fecha: string | null }[],
-  hoy = hoyArgentina()
-): EventoCatalogo[] {
-  const porClave = new Map<string, EventoCatalogo>();
-  for (const t of tickets) {
-    const nombre = normalizado(t.evento ?? "");
-    if (!nombre) continue;
-    const fecha = t.fecha ? t.fecha.slice(0, 10) : null;
-    if (fecha && fecha < hoy) continue;
-    const clave = `${nombre.toLowerCase()}|${fecha ?? ""}`;
-    if (porClave.has(clave)) continue;
-    porClave.set(clave, {
-      clave,
-      nombre,
-      categoria: normalizado(t.competicion ?? ""),
-      mes: fecha ? `${fecha.slice(0, 7)}-01` : null,
-      fecha,
-    });
+export function validarTarjeta(
+  raw: { categoria?: unknown },
+  ctx: { categorias: string[]; tarjetas: TarjetaCarrusel[]; id?: string }
+): { ok: true; value: DatosTarjeta } | { ok: false; error: string } {
+  const escrita = typeof raw.categoria === "string" ? normalizado(raw.categoria) : "";
+  if (!escrita) return { ok: false, error: "Elegí una categoría" };
+  if (escrita.length > MAX_CATEGORIA) {
+    return { ok: false, error: `La categoría tiene más de ${MAX_CATEGORIA} caracteres` };
   }
-  return Array.from(porClave.values()).sort(
-    (a, b) =>
-      (a.fecha ?? "9999").localeCompare(b.fecha ?? "9999") ||
-      a.nombre.localeCompare(b.nombre, "es", { sensitivity: "base" })
-  );
+  const clave = plano(escrita);
+  const propia = ctx.id ? ctx.tarjetas.find((t) => t.id === ctx.id) : undefined;
+  const delCatalogo = ctx.categorias.find((c) => plano(c) === clave);
+  const categoria = delCatalogo ?? (propia && plano(propia.categoria) === clave ? propia.categoria : null);
+  if (!categoria) return { ok: false, error: "Elegí una categoría del catálogo" };
+  const repetida = ctx.tarjetas.find((t) => t.id !== ctx.id && plano(t.categoria) === clave);
+  if (repetida) return { ok: false, error: `Ya hay una tarjeta de «${repetida.categoria}»` };
+  return { ok: true, value: { categoria } };
 }
 
 /**
- * Lo que ofrece el form del carrusel: los eventos vigentes y sus
- * competiciones (A-Z, sin repetir "Formula 1" / "Fórmula 1"). Con Passion
- * apagado, solo lo propio: lo mismo que ve la tienda.
+ * Las categorías que ofrece el panel: las competiciones con eventos vigentes
+ * (A-Z, sin repetir "Formula 1" / "Fórmula 1"). Con Passion apagado, solo lo
+ * propio: lo mismo que ve la tienda.
  */
-export function opcionesDelCatalogo(
-  catalogo: { evento: string | null; competicion: string | null; fecha: string | null; source: string }[],
+export function categoriasDelCatalogo(
+  catalogo: { competicion: string | null; fecha: string | null; source: string }[],
   portalActivo: boolean,
   hoy = hoyArgentina()
-): { eventos: EventoCatalogo[]; competiciones: string[] } {
+): string[] {
   const visibles = portalActivo ? catalogo : catalogo.filter((t) => t.source !== "portal");
   // Por competición, la primera forma en que aparece en el catálogo.
   const competiciones = new Map<string, string>();
@@ -166,19 +127,10 @@ export function opcionesDelCatalogo(
     if (!c || (t.fecha && t.fecha.slice(0, 10) < hoy)) continue;
     if (!competiciones.has(plano(c))) competiciones.set(plano(c), c);
   }
-  return {
-    eventos: eventosParaCarrusel(visibles, hoy),
-    competiciones: Array.from(competiciones.values()).sort(compararAZ),
-  };
+  return Array.from(competiciones.values()).sort(compararAZ);
 }
 
-/** "NOV" + "2026", y "Noviembre 2026" para lectores de pantalla. */
-export function mesLegible(mes: string, lang: "es" | "en" = "es"): { mes: string; anio: string; completo: string } {
-  const d = new Date(`${mes.slice(0, 7)}-01T12:00:00Z`);
-  if (Number.isNaN(d.getTime())) return { mes: "", anio: "", completo: "" };
-  const locale = lang === "en" ? "en-US" : "es-AR";
-  const corto = d.toLocaleDateString(locale, { month: "short", timeZone: "UTC" }).replace(".", "").toUpperCase();
-  const anio = String(d.getUTCFullYear());
-  const largo = d.toLocaleDateString(locale, { month: "long", timeZone: "UTC" });
-  return { mes: corto, anio, completo: `${largo.charAt(0).toUpperCase()}${largo.slice(1)} ${anio}` };
+/** Link de la tarjeta: la tienda filtrada por su categoría. */
+export function linkCategoria(categoria: string): string {
+  return `/buscar?cat=${encodeURIComponent(categoria)}`;
 }
