@@ -404,7 +404,7 @@ const en = {
   legal: {
     eyebrow: "Legal",
     volver: "← Back home",
-    updated: "Last updated: July 2026",
+    updated: "Last updated: December 2026",
     footerHeading: "Legal",
     docs: {
       terminos: {
@@ -414,10 +414,11 @@ const en = {
           ["2. Access by request", "Access is granted individually and by approval. We may accept or decline any access request at our discretion. Access is personal and non-transferable."],
           ["3. Your account", "You are responsible for keeping your credentials secure and for all activity carried out under your account. Notify us promptly of any unauthorised use."],
           ["4. Acceptable use", "You agree to use the platform lawfully, not to disrupt its operation, and not to attempt to access areas or data you are not authorised to use."],
-          ["5. Information on the platform", "We aim to keep the information shown accurate and up to date, but we do not warrant that it is free of errors or continuously available."],
-          ["6. Limitation of liability", "To the extent permitted by applicable law, TicketMirror shall not be liable for indirect or incidental damages arising from the use of the platform."],
-          ["7. Changes to these terms", "We may update these terms from time to time. Your continued use of the platform after any change takes effect constitutes acceptance of the revised terms."],
-          ["8. Contact", "For any questions about these terms, please contact us through the channels listed on the site."],
+          ["5. No automated access", "Extracting data from the platform by automated means is prohibited. In particular, you may not: (a) use web scraping, crawling or data mining techniques; (b) use spiders, bots, robots or any other automated means to access the store, prices, stock or events; (c) copy, reproduce or redistribute the catalogue, prices or availability in bulk; (d) bypass or circumvent technical protection measures, usage limits or access controls; or (e) use information from the platform to build databases, comparison tools or services that compete with TicketMirror. Breach of this clause entitles TicketMirror to suspend or close the agency's account, without prejudice to any legal action that may apply."],
+          ["6. Information on the platform", "We aim to keep the information shown accurate and up to date, but we do not warrant that it is free of errors or continuously available."],
+          ["7. Limitation of liability", "To the extent permitted by applicable law, TicketMirror shall not be liable for indirect or incidental damages arising from the use of the platform."],
+          ["8. Changes to these terms", "We may update these terms from time to time. Your continued use of the platform after any change takes effect constitutes acceptance of the revised terms."],
+          ["9. Contact", "For any questions about these terms, please contact us through the channels listed on the site."],
         ] as [string, string][],
       },
       privacidad: {
@@ -458,8 +459,8 @@ const en = {
         sections: [
           ["1. Site owner", "This site is operated by TicketMirror. Contact details are available through the channels listed on the site."],
           ["2. Purpose", "This legal notice governs access to and use of this website and its content."],
-          ["3. Conditions of use", "By using the site you agree to do so in good faith and in accordance with the law, these conditions and any applicable policies."],
-          ["4. Intellectual property", "The content, design and marks shown on the site are protected and may not be reproduced without prior authorisation."],
+          ["3. Conditions of use", "By using the site you agree to do so in good faith and in accordance with the law, these conditions and any applicable policies. In particular, extracting data from the site by automated means (scraping, crawling, spiders, bots or similar) is prohibited, as set out in clause 5 of the Terms & Conditions."],
+          ["4. Intellectual property", "The content, design, marks and information shown on the site, including the catalogue, prices and availability, are protected and may not be reproduced or redistributed without prior authorisation."],
           ["5. Liability", "We are not responsible for any misuse of the site or for the content of third-party sites linked from here."],
           ["6. Governing law", "This notice is governed by the applicable law of our place of operation, and any dispute shall be subject to the competent courts."],
         ] as [string, string][],
@@ -877,7 +878,7 @@ const es: typeof en = {
   legal: {
     eyebrow: "Legal",
     volver: "← Volver al inicio",
-    updated: "Última actualización: julio de 2026",
+    updated: "Última actualización: diciembre de 2026",
     footerHeading: "Legal",
     docs: {
       terminos: {
@@ -887,10 +888,11 @@ const es: typeof en = {
           ["2. Acceso por solicitud", "El acceso se otorga de forma individual y por aprobación. Podemos aceptar o rechazar cualquier solicitud a nuestro criterio. El acceso es personal e intransferible."],
           ["3. Tu cuenta", "Sos responsable de mantener seguras tus credenciales y de toda la actividad realizada con tu cuenta. Avisanos de inmediato ante cualquier uso no autorizado."],
           ["4. Uso aceptable", "Te comprometés a usar la plataforma de forma lícita, a no interferir con su funcionamiento y a no intentar acceder a áreas o datos para los que no tenés autorización."],
-          ["5. Información de la plataforma", "Procuramos que la información mostrada sea precisa y esté actualizada, pero no garantizamos que esté libre de errores ni disponible de forma continua."],
-          ["6. Limitación de responsabilidad", "En la medida en que lo permita la ley aplicable, TicketMirror no será responsable por daños indirectos o incidentales derivados del uso de la plataforma."],
-          ["7. Cambios en los términos", "Podemos actualizar estos términos cada tanto. El uso continuado de la plataforma luego de que un cambio entre en vigencia implica que aceptás los términos revisados."],
-          ["8. Contacto", "Ante cualquier duda sobre estos términos, escribinos por los canales indicados en el sitio."],
+          ["5. Prohibición de acceso automatizado", "Está prohibido extraer datos de la plataforma por medios automatizados. En particular, no podés: (a) usar técnicas de web scraping, crawling o data mining; (b) usar spiders, bots, robots o cualquier otro medio automatizado para acceder a la tienda, los precios, el stock o los eventos; (c) copiar, reproducir o redistribuir en forma masiva el catálogo, los precios o la disponibilidad; (d) saltear o eludir las medidas técnicas de protección, los límites de uso o los controles de acceso; ni (e) usar la información de la plataforma para armar bases de datos, comparadores o servicios que compitan con TicketMirror. El incumplimiento de esta cláusula habilita a TicketMirror a suspender o dar de baja la cuenta de la agencia, sin perjuicio de iniciar las acciones legales que correspondan."],
+          ["6. Información de la plataforma", "Procuramos que la información mostrada sea precisa y esté actualizada, pero no garantizamos que esté libre de errores ni disponible de forma continua."],
+          ["7. Limitación de responsabilidad", "En la medida en que lo permita la ley aplicable, TicketMirror no será responsable por daños indirectos o incidentales derivados del uso de la plataforma."],
+          ["8. Cambios en los términos", "Podemos actualizar estos términos cada tanto. El uso continuado de la plataforma luego de que un cambio entre en vigencia implica que aceptás los términos revisados."],
+          ["9. Contacto", "Ante cualquier duda sobre estos términos, escribinos por los canales indicados en el sitio."],
         ] as [string, string][],
       },
       privacidad: {
@@ -931,8 +933,8 @@ const es: typeof en = {
         sections: [
           ["1. Titular del sitio", "Este sitio es operado por TicketMirror. Los datos de contacto están disponibles a través de los canales indicados en el sitio."],
           ["2. Objeto", "Este aviso legal regula el acceso y el uso de este sitio web y de su contenido."],
-          ["3. Condiciones de uso", "Al usar el sitio te comprometés a hacerlo de buena fe y conforme a la ley, a estas condiciones y a las políticas aplicables."],
-          ["4. Propiedad intelectual", "El contenido, el diseño y las marcas que se muestran en el sitio están protegidos y no pueden reproducirse sin autorización previa."],
+          ["3. Condiciones de uso", "Al usar el sitio te comprometés a hacerlo de buena fe y conforme a la ley, a estas condiciones y a las políticas aplicables. En particular, está prohibido extraer datos del sitio por medios automatizados (scraping, crawling, spiders, bots o similares), en los términos de la cláusula 5 de los Términos y Condiciones."],
+          ["4. Propiedad intelectual", "El contenido, el diseño, las marcas y la información que se muestran en el sitio, incluidos el catálogo, los precios y la disponibilidad, están protegidos y no pueden reproducirse ni redistribuirse sin autorización previa."],
           ["5. Responsabilidad", "No nos responsabilizamos por el uso indebido del sitio ni por el contenido de sitios de terceros enlazados desde acá."],
           ["6. Ley aplicable", "Este aviso se rige por la ley aplicable de nuestro lugar de operación, y toda controversia se someterá a los tribunales competentes."],
         ] as [string, string][],
