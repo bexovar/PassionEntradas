@@ -72,7 +72,7 @@ describe("TKT-14: destacados en el medio, próximos abajo", () => {
     fila("Lejano", 90, true),
   ];
 
-  it("sin curaduría: el bloque del medio son los comprables, por fecha", () => {
+  it("sin elegidos: los 3 comprables más próximos", () => {
     const r = resumenHome(rows);
     expect(r.curados).toBe(false);
     expect(r.destacados.map((e) => e.evento)).toEqual(["Boca vs Estudiantes", "River vs Racing", "Lejano"]);
@@ -84,28 +84,52 @@ describe("TKT-14: destacados en el medio, próximos abajo", () => {
     expect(r.proximos.map((e) => e.evento)).toEqual(["Semana A", "Semana B", "Boca vs Talleres"]);
   });
 
-  it("con curaduría: los del panel, comprables primero y en el orden del panel", () => {
+  it("1 elegido: va primero y se completa con los 2 comprables más próximos", () => {
+    const r = resumenHome(rows, [destacado("Boca vs Talleres", 0)]);
+    expect(r.curados).toBe(true);
+    expect(r.destacados.map((e) => e.evento)).toEqual(["Boca vs Talleres", "Boca vs Estudiantes", "River vs Racing"]);
+  });
+
+  it("un elegido que también es de los próximos no se repite: se completa con el siguiente", () => {
+    const r = resumenHome(rows, [destacado("Boca vs Estudiantes", 0)]);
+    expect(r.destacados.map((e) => e.evento)).toEqual(["Boca vs Estudiantes", "River vs Racing", "Lejano"]);
+    const todos = [...r.destacados, ...r.proximos].map((e) => e.evento);
+    expect(new Set(todos).size).toBe(todos.length);
+  });
+
+  it("3 elegidos: solo los elegidos, en el orden del panel", () => {
     const r = resumenHome(rows, [
       destacado("Boca vs Talleres", 0),
       destacado("River vs Racing", 1),
-      destacado("Boca vs Estudiantes", 2),
+      destacado("Semana A", 2),
     ]);
-    expect(r.curados).toBe(true);
-    expect(r.destacados.map((e) => e.evento)).toEqual(["River vs Racing", "Boca vs Estudiantes", "Boca vs Talleres"]);
-    expect(r.proximos.map((e) => e.evento)).toEqual(["Semana A", "Semana B", "Lejano"]);
+    expect(r.destacados.map((e) => e.evento)).toEqual(["Boca vs Talleres", "River vs Racing", "Semana A"]);
+    expect(r.proximos.map((e) => e.evento)).toEqual(["Semana B", "Boca vs Estudiantes", "Lejano"]);
   });
 
-  it("un destacado que ya no está en el catálogo no se muestra; si no queda ninguno, vuelve el respaldo", () => {
-    expect(resumenHome(rows, [destacado("No existe", 0), destacado("River vs Racing", 1)]).destacados.map((e) => e.evento)).toEqual([
-      "River vs Racing",
+  it("5 elegidos: se muestran los 5, en el orden del panel, sin automáticos", () => {
+    const r = resumenHome(rows, [
+      destacado("Lejano", 0),
+      destacado("Semana B", 1),
+      destacado("Boca vs Talleres", 2),
+      destacado("River vs Racing", 3),
+      destacado("Semana A", 4),
     ]);
+    expect(r.destacados.map((e) => e.evento)).toEqual(["Lejano", "Semana B", "Boca vs Talleres", "River vs Racing", "Semana A"]);
+    expect(r.proximos.map((e) => e.evento)).toEqual(["Boca vs Estudiantes"]);
+  });
+
+  it("un elegido que ya pasó o salió del catálogo no ocupa lugar", () => {
+    const r = resumenHome(rows, [destacado("No existe", 0), destacado("River vs Racing", 1)]);
+    expect(r.destacados.map((e) => e.evento)).toEqual(["River vs Racing", "Boca vs Estudiantes", "Lejano"]);
     const soloViejos = resumenHome(rows, [destacado("No existe", 0)]);
     expect(soloViejos.curados).toBe(false);
-    expect(soloViejos.destacados[0].evento).toBe("Boca vs Estudiantes");
+    expect(soloViejos.destacados.map((e) => e.evento)).toEqual(["Boca vs Estudiantes", "River vs Racing", "Lejano"]);
   });
 
   it("la clave no distingue mayúsculas ni espacios de más", () => {
     const r = resumenHome(rows, [destacado("  river VS racing ", 0, "LIGA")]);
-    expect(r.destacados.map((e) => e.evento)).toEqual(["River vs Racing"]);
+    expect(r.curados).toBe(true);
+    expect(r.destacados[0].evento).toBe("River vs Racing");
   });
 });

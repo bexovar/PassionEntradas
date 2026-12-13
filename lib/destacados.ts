@@ -16,6 +16,11 @@ export type DatosDestacado = Pick<Destacado, "competicion" | "evento">;
 export type EventoDestacable = DatosDestacado & { fecha: string | null; conStock: boolean };
 
 export const MAX_DESTACADOS = 6;
+// Lugares del bloque del medio (TKT-28). Los elegidos van primero y ocupan
+// lugares; los libres se completan con los próximos con stock. Con 3 o más
+// elegidos se muestran todos (hasta MAX_DESTACADOS) y no entra ningún
+// automático.
+export const LUGARES_DESTACADOS = 3;
 
 const limpio = (s: unknown) => (typeof s === "string" ? s.trim().replace(/\s+/g, " ") : "");
 

@@ -28,7 +28,7 @@ const en = {
   // secciones home
   destacadosEyebrow: "Featured",
   destacadosH2: "The most wanted",
-  destacadosP: "In-stock ones first: book them directly.",
+  destacadosP: "Our picks, plus the next ones in stock.",
   comprarYaH2: "Ready to book",
   comprarYaP: "In stock now: book them directly.",
   proximosEyebrow: "Upcoming",
@@ -529,7 +529,7 @@ const es: typeof en = {
 
   destacadosEyebrow: "Destacados",
   destacadosH2: "Los más buscados",
-  destacadosP: "Primero los que tienen stock: los reservás directo.",
+  destacadosP: "Los elegidos por el equipo y los próximos con stock.",
   comprarYaH2: "Para comprar ya",
   comprarYaP: "Con stock ahora: los reservás directo.",
   proximosEyebrow: "Próximos",
