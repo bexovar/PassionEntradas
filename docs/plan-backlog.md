@@ -222,3 +222,26 @@ The code is done and live (#77, #80): Confirmado, Para pagar, Entregada and "Tu 
 5. Redeploy (Deployments → latest → Redeploy).
 
 **Check:** confirm an order; its card's "Avisos al cliente" says "Email enviado".
+
+### Own tickets published before the cost is known (parked, do not action)
+Raised 2026-12-14 with Ignacio. Parked by decision: written down so it is not lost, not scheduled.
+
+**How Ignacio works.** For tickets he has not bought yet, he publishes with the cost empty and the whole sale price as "ganancia". When he knows the real cost, he edits the ticket, loads the cost and lowers the ganancia so the sale price stays the same. Agencies only see the sale price, so the store looks right.
+
+**What breaks.** A store order placed *before* he loads the real cost:
+- is saved with commission 0, because a cost of 0 is read as "unknown" (`costoVenta` in `lib/pedidos.ts`, on purpose so profit is never invented);
+- keeps that 0 forever, because editing the ticket (`editar_entrada_propia`, migration 0060) does not touch the sales already made, and store orders cannot be corrected by hand (`lib/corregir-venta.ts` only allows manual sales);
+- so it never adds to "Comisión acumulada", and the Panel lists the full amount under "A pagar al proveedor".
+
+If he loads the cost before anyone orders, every number comes out right.
+
+**Workaround meanwhile.** Load the real cost before an order comes in. If an order comes in first, fix that sale's `fee` by hand in the database.
+
+**Proposed fix (when picked up).**
+1. When a store order line comes from a ticket with no cost, mark it as "costo a definir" (a column on the line or the operation; commission 0 alone cannot tell "unknown cost" from "sold at cost"). Small migration.
+2. When the ticket's cost is edited, recompute the commission of the sales of that ticket that are still marked "costo a definir". What the agency paid does not change; sales that already had a cost are never touched.
+3. Until then, show those sales as "costo a definir" in "A pagar al proveedor" instead of the full amount.
+
+Limit: if the provider charges differently for each sale of the same ticket, the cost loaded on the ticket applies to all the pending sales. Ignacio works with one cost per ticket, so this should not come up.
+
+Discarded: treating an empty cost as "costs nothing" (commission = full price). A reseller always has a cost, so commission would be inflated.
