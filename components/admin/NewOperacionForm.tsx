@@ -127,6 +127,9 @@ function EventoCombo({
                   {/* El sector, protagonista y en su propia línea. */}
                   <span className="mt-0.5 block whitespace-normal text-xs font-medium text-body">
                     {t.categoria ?? "Entrada general"}
+                    {/* El precio de venta distingue dos sectores con el mismo
+                        nombre (el mismo sector cargado a otro costo). */}
+                    {t.precio_venta != null && ` · ${formatMonto(t.precio_venta, t.moneda_venta)}`}
                     <span className="font-normal text-muted">
                       {t.fecha ? ` · ${t.fecha.slice(0, 10)}` : ""}
                       {t.stock != null ? ` · stock ${t.stock}` : ""}
