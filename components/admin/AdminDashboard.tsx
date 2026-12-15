@@ -596,27 +596,29 @@ export default function AdminDashboard({
         </div>
       )}
 
-      {/* TKT-22: los importes, en la pantalla donde se opera. */}
+      {/* TKT-22: los importes, en la pantalla donde se opera. Con ventas en
+          más de una moneda, cada tarjeta lista un importe por moneda (nunca
+          sumados) y la nota cuenta las operaciones de todas. */}
       {importes && (
         <section aria-label="Importes" className="card-shadow mb-4 overflow-hidden rounded-2xl bg-white">
           <dl className="grid grid-cols-2 divide-x divide-y divide-dashed divide-line sm:grid-cols-4">
             <Importe
               label="Por cobrar"
-              valor={formatMonto(importes.porCobrar, importes.moneda as Moneda, { sinDecimales: true })}
-              nota={`${importes.porCobrarOps} sin pagar`}
+              valores={importes.map((i) => montoPanel(i.porCobrar, i.moneda))}
+              nota={`${importes.reduce((n, i) => n + i.porCobrarOps, 0)} sin pagar`}
             />
             <Importe
               label="A pagar al proveedor"
-              valor={formatMonto(importes.aPagarProveedor, importes.moneda as Moneda, { sinDecimales: true })}
-              nota={`${importes.aPagarProveedorOps} cobradas`}
+              valores={importes.map((i) => montoPanel(i.aPagarProveedor, i.moneda))}
+              nota={`${importes.reduce((n, i) => n + i.aPagarProveedorOps, 0)} cobradas`}
             />
             <Importe
               label="Comisión acumulada"
-              valor={formatMonto(importes.comision, importes.moneda as Moneda, { sinDecimales: true })}
+              valores={importes.map((i) => montoPanel(i.comision, i.moneda))}
             />
             <Importe
               label="Ventas acumuladas"
-              valor={formatMonto(importes.ventas, importes.moneda as Moneda, { sinDecimales: true })}
+              valores={importes.map((i) => montoPanel(i.ventas, i.moneda))}
             />
           </dl>
         </section>
@@ -851,12 +853,20 @@ export default function AdminDashboard({
   );
 }
 
-function Importe({ label, valor, nota }: { label: string; valor: string; nota?: string }) {
+const montoPanel = (n: number, moneda: string) =>
+  formatMonto(n, moneda as Moneda, { sinDecimales: true });
+
+function Importe({ label, valores, nota }: { label: string; valores: string[]; nota?: string }) {
   return (
     <div className="flex flex-col justify-between gap-1 px-4 py-3">
       <dt className="font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-muted">{label}</dt>
       <dd className="font-body text-lg font-extrabold leading-tight tabular-nums tracking-tight text-ink">
-        {valor}
+        {valores.map((v, i) => (
+          // Una línea por moneda, siempre en el mismo orden (USD primero).
+          <span key={i} className="block">
+            {v}
+          </span>
+        ))}
         {nota && <span className="block text-[11px] font-medium text-muted">{nota}</span>}
       </dd>
     </div>
