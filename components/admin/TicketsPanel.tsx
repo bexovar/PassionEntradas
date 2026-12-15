@@ -223,7 +223,7 @@ export default function TicketsPanel({
   const enviando = useRef(false);
 
   // Editando, los otros sectores ya publicados del mismo evento (mismo nombre
-  // y fecha que el form): no se puede sumar uno que ya existe.
+  // y fecha que el form), para listarlos debajo de los sectores.
   const hermanos = editando
     ? tickets.filter(
         (t) =>
@@ -325,11 +325,9 @@ export default function TicketsPanel({
       push("error", "La fecha del evento es obligatoria");
       return;
     }
-    // Editando, los sectores ya publicados del evento cuentan como vistos: un
-    // sector nuevo con el mismo nombre sería un duplicado en la tienda.
-    const vistos = new Set<string>(
-      hermanos.map((t) => (t.categoria ?? "").trim().toLowerCase()).filter(Boolean)
-    );
+    // Un evento puede tener sectores con el mismo nombre: el mismo sector
+    // comprado a otro costo, o vendido con otra ganancia. Cada uno es su
+    // propia entrada, con su precio y su stock, y la tienda los lista aparte.
     for (let i = 0; i < sectores.length; i++) {
       const s = sectores[i];
       const n = sectores.length > 1 ? ` (sector ${i + 1})` : "";
@@ -363,17 +361,6 @@ export default function TicketsPanel({
         push("error", `El stock debe ser al menos 1${n}`);
         return;
       }
-      const clave = s.categoria.trim().toLowerCase();
-      if (vistos.has(clave)) {
-        push(
-          "error",
-          hermanos.some((t) => (t.categoria ?? "").trim().toLowerCase() === clave)
-            ? `El sector "${s.categoria.trim()}" ya está publicado para este evento`
-            : `El sector "${s.categoria.trim()}" está repetido`
-        );
-        return;
-      }
-      vistos.add(clave);
     }
     enviando.current = true;
     setLoading(true);
@@ -862,7 +849,17 @@ export default function TicketsPanel({
               {editando && hermanos.length > 0 && (
                 <p className="text-xs text-muted">
                   Ya publicados para este evento:{" "}
-                  {hermanos.map((t) => t.categoria ?? "General").join(", ")}
+                  {/* Con el precio: puede haber dos con el mismo nombre. */}
+                  {hermanos
+                    .map(
+                      (t) =>
+                        `${t.categoria ?? "General"}${
+                          t.precio_final != null
+                            ? ` (${formatMonto(Number(t.precio_final), monedaDe(t.moneda_final))})`
+                            : ""
+                        }`
+                    )
+                    .join(", ")}
                 </p>
               )}
               {sectores.length < MAX_SECTORES && (

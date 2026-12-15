@@ -47,8 +47,9 @@ function parseSectores(t: any): SectorInput[] | { error: string } {
     return { error: `Máximo ${MAX_SECTORES} sectores por evento` };
   }
 
+  // Puede haber sectores con el mismo nombre (mismo sector a otro costo o con
+  // otra ganancia): cada uno es una fila propia, con su precio y su stock.
   const sectores: SectorInput[] = [];
-  const vistos = new Set<string>();
   for (let i = 0; i < crudos.length; i++) {
     const n = crudos.length > 1 ? ` (sector ${i + 1})` : "";
     const categoria = String(crudos[i]?.categoria ?? "").trim();
@@ -79,11 +80,6 @@ function parseSectores(t: any): SectorInput[] | { error: string } {
     if (!Number.isFinite(stock) || stock < 1) {
       return { error: `El stock debe ser al menos 1${n}` };
     }
-    const clave = categoria.toLowerCase();
-    if (vistos.has(clave)) {
-      return { error: `El sector "${categoria}" está repetido` };
-    }
-    vistos.add(clave);
     sectores.push({ categoria, precio, stock, moneda, costo });
   }
   return sectores;
