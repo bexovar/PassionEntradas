@@ -7,7 +7,7 @@
 // el toggle del header se recuerda en localStorage.
 
 import { CarruselEventos } from "@/components/tienda/CarruselEventos";
-import type { TarjetaCarrusel } from "@/lib/carrusel";
+import type { GrupoTienda, TarjetaCarrusel } from "@/lib/carrusel";
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { compararAZ } from "@/lib/orden";
 import { plano } from "@/lib/combo";
@@ -873,10 +873,19 @@ function categoriaDelLink(cat: string | null, events: { comp: string }[]): strin
   return events.find((e) => plano(e.comp) === plano(cat))?.comp ?? cat;
 }
 
+// Un grupo del carrusel ("Fútbol" = varias competiciones) como valor del
+// filtro de categoría.
+const GRUPO = "grupo:";
+
 // El filtro elegido siempre está entre las opciones (aunque se haya quedado
-// sin eventos), así el select no muestra "Todas" filtrando otra cosa.
-function conActual(opts: { value: string; label: string }[], cat: string) {
-  return cat === "*" || opts.some((o) => o.value === cat) ? opts : [...opts, { value: cat, label: cat }];
+// sin eventos), así el select no muestra "Todas" filtrando otra cosa. Un
+// grupo se muestra con su nombre.
+function conActual(opts: { value: string; label: string }[], cat: string, grupos: GrupoTienda[]) {
+  if (cat === "*" || opts.some((o) => o.value === cat)) return opts;
+  const g = cat.startsWith(GRUPO) ? grupos.find((x) => GRUPO + x.id === cat) : undefined;
+  // El grupo, primero después de "Todas".
+  if (g) return [opts[0], { value: cat, label: g.nombre }, ...opts.slice(1)];
+  return [...opts, { value: cat, label: cat }];
 }
 
 function Select({
@@ -913,7 +922,14 @@ function Select({
   );
 }
 
-export function StorefrontCatalog({ catalogo }: { catalogo: CatalogoCompacto }) {
+export function StorefrontCatalog({
+  catalogo,
+  grupos = [],
+}: {
+  catalogo: CatalogoCompacto;
+  // Los grupos del carrusel de la home: su link trae ?grupo=<id>.
+  grupos?: GrupoTienda[];
+}) {
   const params = useSearchParams();
   const [lang, setLang] = useLang();
   const t = TX[lang];
@@ -924,7 +940,9 @@ export function StorefrontCatalog({ catalogo }: { catalogo: CatalogoCompacto }) 
     [catalogo]
   );
   const [state, setState] = useState<FilterState>(() => ({
-    cat: categoriaDelLink(params.get("cat"), events),
+    cat: grupos.some((g) => g.id === params.get("grupo"))
+      ? GRUPO + params.get("grupo")
+      : categoriaDelLink(params.get("cat"), events),
     lugar: params.get("lugar") || "*",
     mes: params.get("mes") || "*",
     q: params.get("q") || "",
@@ -936,6 +954,12 @@ export function StorefrontCatalog({ catalogo }: { catalogo: CatalogoCompacto }) 
   // se recalcula con la versión diferida: React la arma en segundo plano y
   // la descarta si llega otra tecla, así escribir no se traba en el celular.
   const filtro = useDeferredValue(state);
+  // Las competiciones del grupo elegido (si el filtro es un grupo).
+  const enGrupo = useMemo(() => {
+    if (!filtro.cat.startsWith(GRUPO)) return null;
+    const g = grupos.find((x) => GRUPO + x.id === filtro.cat);
+    return new Set((g?.competiciones ?? []).map(plano));
+  }, [filtro.cat, grupos]);
   const filtered = useMemo(() => {
     const out = events.filter((ev) => {
       // Link compartido: solo ese evento (y su competición, si vino en el
@@ -945,7 +969,9 @@ export function StorefrontCatalog({ catalogo }: { catalogo: CatalogoCompacto }) 
       }
       // Sin distinguir acentos ni mayúsculas: el link del carrusel de la home
       // (TKT-27) trae la categoría como la guardó el panel.
-      if (filtro.cat !== "*" && plano(ev.comp) !== plano(filtro.cat)) return false;
+      if (enGrupo) {
+        if (!enGrupo.has(plano(ev.comp))) return false;
+      } else if (filtro.cat !== "*" && plano(ev.comp) !== plano(filtro.cat)) return false;
       if (filtro.lugar !== "*" && ev.lugar !== filtro.lugar) return false;
       if (filtro.mes !== "*" && ev.mes !== filtro.mes) return false;
       if (filtro.q) {
@@ -965,7 +991,7 @@ export function StorefrontCatalog({ catalogo }: { catalogo: CatalogoCompacto }) 
       return da - db;
     });
     return out;
-  }, [events, filtro]);
+  }, [events, filtro, enGrupo]);
 
   // Se muestran los primeros 30 y "Ver más" agrega otros 30: la cartelera
   // tiene cientos de eventos y dibujarlos todos traba el celular. Filtrar no
@@ -1005,7 +1031,8 @@ export function StorefrontCatalog({ catalogo }: { catalogo: CatalogoCompacto }) 
     () => ({
       catOpts: conActual(
         [{ value: "*", label: t.todasCategorias }, ...uniqueOptions(events, (e) => ({ key: e.comp, label: e.comp }), true)],
-        state.cat
+        state.cat,
+        grupos
       ),
       lugarOpts: [
         { value: "*", label: t.todosLugares },
@@ -1017,7 +1044,7 @@ export function StorefrontCatalog({ catalogo }: { catalogo: CatalogoCompacto }) 
         ...uniqueOptions(events, (e) => ({ key: e.mes, label: mesLabelLang(e.mes, lang) }), false),
       ],
     }),
-    [events, lang, t, state.cat]
+    [events, lang, t, state.cat, grupos]
   );
   const filtrando =
     state.cat !== "*" || state.lugar !== "*" || state.mes !== "*" || !!state.q || !!state.evento;

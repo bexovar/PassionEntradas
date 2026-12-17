@@ -112,7 +112,7 @@ export function CarruselEventos({
             <li className="lp-cc" key={t.id} aria-label={`${i + 1} / ${total}`}>
               {accion(
                 label,
-                linkCategoria(t.categoria),
+                linkCategoria(t),
                 <>
                   <span className="lp-cc-foto">
                     {/* Todas recortadas igual (4:3, ya encuadradas en el panel). */}

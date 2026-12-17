@@ -179,7 +179,7 @@ const carruselCacheado = unstable_cache(
   async (): Promise<TarjetaCarrusel[]> => {
     const { data, error } = await createPublicSupabase()
       .from("carrusel_home")
-      .select("id, categoria, imagen_url, orden");
+      .select("id, categoria, competiciones, imagen_url, orden");
     if (error) throw new Error(error.message);
     return (data ?? []).map((t) => ({ ...t, nombre: null, mes: null })) as TarjetaCarrusel[];
   },
