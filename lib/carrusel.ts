@@ -4,6 +4,12 @@
 // vence: se queda hasta que alguien la saque, aunque su categoría se quede
 // sin eventos. Sin foto no se muestra.
 //
+// Una tarjeta puede ser:
+// - individual: una competición del catálogo (competiciones vacío). Lleva a
+//   la tienda filtrada por esa competición.
+// - grupo: un nombre libre ("Fútbol") que junta varias competiciones del
+//   catálogo. Lleva a la tienda con todos los eventos de esas competiciones.
+//
 // La home es pública y la tienda es privada: de acá NUNCA sale un precio, un
 // stock ni una disponibilidad. La tarjeta no tiene dónde guardarlos.
 
@@ -16,7 +22,11 @@ export type TarjetaCarrusel = {
   // Solo las tarjetas de antes de TKT-27 (eventos puntuales); las nuevas, null.
   // La home ya no lo muestra: la tarjeta es la categoría.
   nombre: string | null;
+  // Lo que dice la tarjeta. Individual: la competición, escrita como en el
+  // catálogo. Grupo: el nombre que le puso el equipo.
   categoria: string;
+  // Las competiciones que junta un grupo. Vacío = tarjeta individual.
+  competiciones: string[];
   // Idem: el mes de las tarjetas viejas. Ya no vence nada.
   mes: string | null;
   // null = todavía sin foto (no se muestra en la home).
@@ -51,6 +61,7 @@ export function tarjetasVisibles(tarjetas: TarjetaCarrusel[], demo = false): Tar
       id: t.id,
       nombre: null,
       categoria: t.categoria,
+      competiciones: t.competiciones ?? [],
       mes: null,
       imagen_url: fotoCarruselValida(t.imagen_url, demo),
       orden: t.orden,
@@ -79,34 +90,77 @@ export function reordenar(tarjetas: TarjetaCarrusel[], id: string, dir: 1 | -1):
 }
 
 export const MAX_CATEGORIA = 80;
+// Las competiciones que puede juntar un grupo.
+export const MAX_COMPETICIONES = 40;
 
-export type DatosTarjeta = Pick<TarjetaCarrusel, "categoria">;
+export type DatosTarjeta = Pick<TarjetaCarrusel, "categoria" | "competiciones">;
+
+export const esGrupo = (t: Pick<TarjetaCarrusel, "competiciones">) => (t.competiciones?.length ?? 0) > 0;
 
 const normalizado = (s: string) => s.trim().replace(/\s+/g, " ");
 
 /**
- * Lo que manda el panel: la categoría, que tiene que ser una del catálogo
- * (se guarda escrita como en el catálogo). Al editar, la categoría que la
- * tarjeta ya tenía se acepta aunque se haya quedado sin eventos: la tarjeta
- * no se borra sola. No puede haber dos tarjetas de la misma categoría.
+ * Lo que manda el panel.
+ *
+ * Individual (sin competiciones): la categoría tiene que ser una del catálogo
+ * y se guarda escrita como en el catálogo.
+ *
+ * Grupo (con competiciones): la categoría es el nombre que se le pone, libre;
+ * cada competición tiene que ser del catálogo. Una competición puede estar en
+ * un grupo y también tener su tarjeta individual.
+ *
+ * Al editar, lo que la tarjeta ya tenía se acepta aunque se haya quedado sin
+ * eventos: la tarjeta no se borra sola. Dos tarjetas no pueden llamarse igual.
  */
 export function validarTarjeta(
-  raw: { categoria?: unknown },
+  raw: { categoria?: unknown; competiciones?: unknown },
   ctx: { categorias: string[]; tarjetas: TarjetaCarrusel[]; id?: string }
 ): { ok: true; value: DatosTarjeta } | { ok: false; error: string } {
   const escrita = typeof raw.categoria === "string" ? normalizado(raw.categoria) : "";
-  if (!escrita) return { ok: false, error: "Elegí una categoría" };
+  const propia = ctx.id ? ctx.tarjetas.find((t) => t.id === ctx.id) : undefined;
+  if (raw.competiciones != null && !Array.isArray(raw.competiciones)) {
+    return { ok: false, error: "Pedido inválido" };
+  }
+  const pedidas = Array.isArray(raw.competiciones) ? raw.competiciones : [];
+  const grupo = pedidas.length > 0;
+  if (!escrita) return { ok: false, error: grupo ? "Ponele un nombre al grupo" : "Elegí una categoría" };
   if (escrita.length > MAX_CATEGORIA) {
-    return { ok: false, error: `La categoría tiene más de ${MAX_CATEGORIA} caracteres` };
+    return { ok: false, error: `El nombre tiene más de ${MAX_CATEGORIA} caracteres` };
   }
   const clave = plano(escrita);
-  const propia = ctx.id ? ctx.tarjetas.find((t) => t.id === ctx.id) : undefined;
-  const delCatalogo = ctx.categorias.find((c) => plano(c) === clave);
-  const categoria = delCatalogo ?? (propia && plano(propia.categoria) === clave ? propia.categoria : null);
-  if (!categoria) return { ok: false, error: "Elegí una categoría del catálogo" };
+
+  let categoria: string;
+  const competiciones: string[] = [];
+  if (!grupo) {
+    const delCatalogo = ctx.categorias.find((c) => plano(c) === clave);
+    const suya = propia && !esGrupo(propia) && plano(propia.categoria) === clave ? propia.categoria : null;
+    const c = delCatalogo ?? suya;
+    if (!c) return { ok: false, error: "Elegí una categoría del catálogo" };
+    categoria = c;
+  } else {
+    categoria = escrita;
+    if (pedidas.length > MAX_COMPETICIONES) {
+      return { ok: false, error: `Un grupo junta hasta ${MAX_COMPETICIONES} categorías` };
+    }
+    const vistas = new Set<string>();
+    for (const x of pedidas) {
+      if (typeof x !== "string") return { ok: false, error: "Pedido inválido" };
+      const n = normalizado(x);
+      const k = plano(n);
+      if (!n || vistas.has(k)) continue;
+      const c =
+        ctx.categorias.find((y) => plano(y) === k) ??
+        propia?.competiciones?.find((y) => plano(y) === k);
+      if (!c) return { ok: false, error: `«${n}» no es una categoría del catálogo` };
+      vistas.add(k);
+      competiciones.push(c);
+    }
+    if (competiciones.length === 0) return { ok: false, error: "Elegí las categorías del grupo" };
+    competiciones.sort(compararAZ);
+  }
   const repetida = ctx.tarjetas.find((t) => t.id !== ctx.id && plano(t.categoria) === clave);
-  if (repetida) return { ok: false, error: `Ya hay una tarjeta de «${repetida.categoria}»` };
-  return { ok: true, value: { categoria } };
+  if (repetida) return { ok: false, error: `Ya hay una tarjeta «${repetida.categoria}»` };
+  return { ok: true, value: { categoria, competiciones } };
 }
 
 /**
@@ -130,7 +184,18 @@ export function categoriasDelCatalogo(
   return Array.from(competiciones.values()).sort(compararAZ);
 }
 
-/** Link de la tarjeta: la tienda filtrada por su categoría. */
-export function linkCategoria(categoria: string): string {
-  return `/buscar?cat=${encodeURIComponent(categoria)}`;
+/**
+ * Link de la tarjeta. Individual: la tienda filtrada por su categoría. Grupo:
+ * por el id de la tarjeta, así el link sigue andando si se edita el grupo.
+ */
+export function linkCategoria(t: Pick<TarjetaCarrusel, "id" | "categoria" | "competiciones">): string {
+  if (esGrupo(t)) return `/buscar?grupo=${encodeURIComponent(t.id)}`;
+  return `/buscar?cat=${encodeURIComponent(t.categoria)}`;
+}
+
+/** Lo que la tienda necesita de un grupo para filtrar. */
+export type GrupoTienda = { id: string; nombre: string; competiciones: string[] };
+
+export function gruposDeTienda(tarjetas: TarjetaCarrusel[]): GrupoTienda[] {
+  return tarjetas.filter(esGrupo).map((t) => ({ id: t.id, nombre: t.categoria, competiciones: t.competiciones }));
 }

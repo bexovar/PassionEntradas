@@ -1576,13 +1576,13 @@ export function mockListActividad(filtro: (a: Actividad) => boolean, limite = 20
 // muestra que una tarjeta sin foto no aparece en la home.
 const MOCK_CARRUSEL: TarjetaCarrusel[] = [
   // Una de antes de TKT-27 (evento puntual): se muestra por su categoría.
-  { id: "demo-superclasico", nombre: "River vs Boca", categoria: "Fútbol argentino", mes: "2026-11-01", imagen_url: "/carrusel-demo/superclasico.svg", orden: 0 },
-  { id: "demo-libertadores", nombre: null, categoria: "Copa Libertadores", mes: null, imagen_url: "/carrusel-demo/final.svg", orden: 1 },
-  { id: "demo-show", nombre: null, categoria: "Shows", mes: null, imagen_url: null, orden: 2 },
-  { id: "demo-premier", nombre: null, categoria: "Premier League", mes: null, imagen_url: "/carrusel-demo/mundial-2.svg", orden: 3 },
-  { id: "demo-clasico", nombre: null, categoria: "LaLiga", mes: null, imagen_url: "/carrusel-demo/mundial-1.svg", orden: 4 },
-  { id: "demo-ucl", nombre: null, categoria: "Champions League", mes: null, imagen_url: "/carrusel-demo/champions.svg", orden: 5 },
-  { id: "demo-f1", nombre: null, categoria: "Fórmula 1", mes: null, imagen_url: "/carrusel-demo/f1.svg", orden: 6 },
+  { id: "demo-superclasico", nombre: "River vs Boca", categoria: "Fútbol argentino", competiciones: ["Copa Libertadores", "Primera División"], mes: "2026-11-01", imagen_url: "/carrusel-demo/superclasico.svg", orden: 0 },
+  { id: "demo-libertadores", nombre: null, categoria: "Copa Libertadores", competiciones: [], mes: null, imagen_url: "/carrusel-demo/final.svg", orden: 1 },
+  { id: "demo-show", nombre: null, categoria: "Shows", competiciones: [], mes: null, imagen_url: null, orden: 2 },
+  { id: "demo-premier", nombre: null, categoria: "Premier League", competiciones: [], mes: null, imagen_url: "/carrusel-demo/mundial-2.svg", orden: 3 },
+  { id: "demo-clasico", nombre: null, categoria: "LaLiga", competiciones: [], mes: null, imagen_url: "/carrusel-demo/mundial-1.svg", orden: 4 },
+  { id: "demo-ucl", nombre: null, categoria: "Champions League", competiciones: [], mes: null, imagen_url: "/carrusel-demo/champions.svg", orden: 5 },
+  { id: "demo-f1", nombre: null, categoria: "Fórmula 1", competiciones: [], mes: null, imagen_url: "/carrusel-demo/f1.svg", orden: 6 },
 ];
 
 // Se siembra al primer uso (y si el hot-reload trae un db de antes del carrusel).

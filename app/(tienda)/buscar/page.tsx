@@ -1,5 +1,6 @@
 import { Suspense } from "react";
-import { fetchConfigTienda, fetchTickets } from "@/lib/supabase/public";
+import { fetchCarrusel, fetchConfigTienda, fetchTickets } from "@/lib/supabase/public";
+import { gruposDeTienda } from "@/lib/carrusel";
 import { normalizarPrecios } from "@/lib/tickets";
 import { empacarCatalogo } from "@/lib/catalogo-compacto";
 import { StorefrontCatalog } from "@/components/tienda/Storefront";
@@ -18,6 +19,9 @@ export default async function BuscarPage() {
     arsPorUsd: null,
     portalActivo: true,
   };
+  // Los grupos del carrusel ("Fútbol" = varias competiciones): el link de la
+  // tarjeta trae su id. fetchCarrusel nunca tira.
+  const gruposP = fetchCarrusel().then(gruposDeTienda);
   try {
     [rows, cfg] = await Promise.all([fetchTickets(), fetchConfigTienda()]);
   } catch {
@@ -29,7 +33,7 @@ export default async function BuscarPage() {
     // useSearchParams exige Suspense en páginas estáticas.
     <Suspense fallback={<div className="splash">Loading the listings…</div>}>
       {/* Todo a USD antes de renderizar: la tienda no vuelve a convertir. */}
-      <StorefrontCatalog catalogo={empacarCatalogo(normalizarPrecios(rows, cfg))} />
+      <StorefrontCatalog catalogo={empacarCatalogo(normalizarPrecios(rows, cfg))} grupos={await gruposP} />
     </Suspense>
   );
 }

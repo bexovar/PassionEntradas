@@ -28,10 +28,13 @@ import { fetchConfigTienda, fetchTickets } from "@/lib/supabase/public";
 // (components/admin/EncuadreFoto); acá se revalida tipo (por los bytes) y peso.
 //
 // GET                                       → { tarjetas, demo }
-// POST multipart  categoria (+ archivo)                → tarjeta nueva, al final
+// POST multipart  categoria (+ competiciones, + archivo) → tarjeta nueva, al final
 // PUT multipart   id + archivo                         → cambia la foto
 // PATCH { id, dir: -1 | 1 }                 → la sube o la baja
-// PATCH { id, categoria }                   → cambia la categoría
+// PATCH { id, categoria, competiciones? }  → cambia la categoría o el grupo
+//
+// competiciones: vacío = tarjeta individual (una categoría del catálogo);
+// con elementos = grupo con ese nombre (en el POST, JSON en el campo).
 // DELETE { ids: string[] }                  → borra (fila y foto del bucket)
 //
 // Todo cambio llama a refrescarTienda(): la home se regenera sin desplegar.
@@ -39,7 +42,7 @@ export const dynamic = "force-dynamic";
 
 const BUCKET = "carrusel";
 const TABLA = "carrusel_home";
-const COLUMNAS = "id, nombre, categoria, mes, imagen_url, orden";
+const COLUMNAS = "id, nombre, categoria, competiciones, mes, imagen_url, orden";
 
 async function soloAdmin(): Promise<{ no: NextResponse | null; actor: Actor | null }> {
   if (isMock()) return { no: null, actor: actorDemo() };
@@ -138,7 +141,19 @@ export async function POST(request: Request) {
       { status: 400 }
     );
   }
-  const datos = validarTarjeta({ categoria: form.get("categoria") }, { categorias: cats, tarjetas: lista });
+  let competiciones: unknown = [];
+  const crudo = form.get("competiciones");
+  if (typeof crudo === "string" && crudo) {
+    try {
+      competiciones = JSON.parse(crudo);
+    } catch {
+      return NextResponse.json({ error: "Pedido inválido" }, { status: 400 });
+    }
+  }
+  const datos = validarTarjeta(
+    { categoria: form.get("categoria"), competiciones },
+    { categorias: cats, tarjetas: lista }
+  );
   if (!datos.ok) return NextResponse.json({ error: datos.error }, { status: 400 });
 
   let subida: { url: string; path: string | null } | null = null;
@@ -173,7 +188,7 @@ export async function POST(request: Request) {
     entidad: "carrusel",
     entidad_id: tarjeta.id,
     codigo: null,
-    resumen: `Sumó «${tarjeta.categoria}» al carrusel de la home${foto ? ` (${foto.ext.toUpperCase()}, ${pesoLegible(foto.size)})` : ", sin foto"}`,
+    resumen: `Sumó «${tarjeta.categoria}»${grupoTxt(tarjeta.competiciones)} al carrusel de la home${foto ? ` (${foto.ext.toUpperCase()}, ${pesoLegible(foto.size)})` : ", sin foto"}`,
     detalle: { ...datos.value, url: subida?.path ? subida.url : null },
     origen: "panel",
   });
@@ -288,7 +303,10 @@ export async function PATCH(request: Request) {
   } catch {
     return errorLectura();
   }
-  const datos = validarTarjeta(body, { categorias: cats, tarjetas: lista, id });
+  const datos = validarTarjeta(
+    { categoria: body.categoria, competiciones: body.competiciones ?? [] },
+    { categorias: cats, tarjetas: lista, id }
+  );
   if (!datos.ok) return NextResponse.json({ error: datos.error }, { status: 400 });
   const cambios = { ...datos.value, nombre: null, mes: null };
   let editada: TarjetaCarrusel | null;
@@ -306,8 +324,8 @@ export async function PATCH(request: Request) {
   }
   await registrarActividad(
     admin,
-    actividadEdicion(actor, tarjeta, `Cambió «${tarjeta.categoria}» por «${datos.value.categoria}» en el carrusel`, {
-      antes: { nombre: tarjeta.nombre, categoria: tarjeta.categoria, mes: tarjeta.mes },
+    actividadEdicion(actor, tarjeta, `Cambió «${tarjeta.categoria}» por «${datos.value.categoria}»${grupoTxt(datos.value.competiciones)} en el carrusel`, {
+      antes: { nombre: tarjeta.nombre, categoria: tarjeta.categoria, competiciones: tarjeta.competiciones, mes: tarjeta.mes },
       despues: cambios,
     })
   );
@@ -370,6 +388,11 @@ function actividadEdicion(
   detalle: Record<string, unknown>
 ): NuevaActividad {
   return { actor, accion: "carrusel.editar", entidad: "carrusel", entidad_id: t.id, codigo: null, resumen, detalle, origen: "panel" };
+}
+
+// "(junta Premier League, LaLiga)" para la actividad de un grupo.
+function grupoTxt(competiciones: string[] | null | undefined): string {
+  return competiciones?.length ? ` (junta ${competiciones.join(", ")})` : "";
 }
 
 function pathEnBucket(url: string): string | null {

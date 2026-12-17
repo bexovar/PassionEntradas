@@ -3,8 +3,10 @@ import {
   categoriasDelCatalogo,
   estadoTarjeta,
   fotoCarruselValida,
+  gruposDeTienda,
   linkCategoria,
   MAX_CARRUSEL,
+  MAX_COMPETICIONES,
   reordenar,
   tarjetasVisibles,
   validarTarjeta,
@@ -19,7 +21,7 @@ const HOY = "2026-10-31";
 const FOTO = "https://abc.supabase.co/storage/v1/object/public/carrusel/x.webp";
 
 function tarjeta(id: string, extra: Partial<TarjetaCarrusel> = {}): TarjetaCarrusel {
-  return { id, nombre: null, categoria: `Cat ${id}`, mes: null, imagen_url: FOTO, orden: 0, ...extra };
+  return { id, nombre: null, categoria: `Cat ${id}`, competiciones: [], mes: null, imagen_url: FOTO, orden: 0, ...extra };
 }
 
 describe("tarjetasVisibles", () => {
@@ -50,7 +52,7 @@ describe("tarjetasVisibles", () => {
 
   it("lo que viaja es solo lo que muestra la tarjeta", () => {
     const [t] = tarjetasVisibles([tarjeta("a", { nombre: "Viejo", mes: "2026-12-01" })]);
-    expect(Object.keys(t).sort()).toEqual(["categoria", "id", "imagen_url", "mes", "nombre", "orden"]);
+    expect(Object.keys(t).sort()).toEqual(["categoria", "competiciones", "id", "imagen_url", "mes", "nombre", "orden"]);
     expect(t.nombre).toBeNull();
     expect(t.mes).toBeNull();
     expect(JSON.stringify(t)).not.toMatch(/precio|stock|dispon/i);
@@ -109,7 +111,7 @@ describe("validarTarjeta", () => {
   it("una del catálogo, escrita como en el catálogo", () => {
     expect(validarTarjeta({ categoria: "  formula   1 " }, { categorias, tarjetas })).toEqual({
       ok: true,
-      value: { categoria: "Fórmula 1" },
+      value: { categoria: "Fórmula 1", competiciones: [] },
     });
   });
 
@@ -125,14 +127,14 @@ describe("validarTarjeta", () => {
   it("no repite una categoría que ya tiene tarjeta", () => {
     expect(validarTarjeta({ categoria: "champions league" }, { categorias, tarjetas })).toEqual({
       ok: false,
-      error: "Ya hay una tarjeta de «Champions League»",
+      error: "Ya hay una tarjeta «Champions League»",
     });
   });
 
   it("al editar, la propia sigue valiendo aunque se haya quedado sin eventos", () => {
     expect(validarTarjeta({ categoria: "Fútbol" }, { categorias, tarjetas, id: "vieja" })).toEqual({
       ok: true,
-      value: { categoria: "Fútbol" },
+      value: { categoria: "Fútbol", competiciones: [] },
     });
     // Pero otra tarjeta no puede pasarse a esa.
     expect(validarTarjeta({ categoria: "Fútbol" }, { categorias, tarjetas, id: "ucl" })).toMatchObject({ ok: false });
@@ -167,8 +169,109 @@ describe("categoriasDelCatalogo (lo que ofrece el panel)", () => {
   });
 });
 
+describe("validarTarjeta: grupos (varias categorías juntas)", () => {
+  const categorias = ["Champions League", "LaLiga", "Liga Profesional Argentina", "Premier League", "F1"];
+  const tarjetas = [
+    tarjeta("ucl", { categoria: "Champions League" }),
+    tarjeta("futbol", { categoria: "Fútbol", competiciones: ["Copa Vieja", "LaLiga"] }),
+  ];
+
+  it("nombre libre y categorías del catálogo, escritas como en el catálogo, A-Z y sin repetir", () => {
+    expect(
+      validarTarjeta(
+        { categoria: "  Fútbol   europeo ", competiciones: ["premier league", "LaLiga", "laliga", "champions league"] },
+        { categorias, tarjetas }
+      )
+    ).toEqual({
+      ok: true,
+      value: { categoria: "Fútbol europeo", competiciones: ["Champions League", "LaLiga", "Premier League"] },
+    });
+  });
+
+  it("una categoría que ya tiene su tarjeta individual también puede ir en un grupo", () => {
+    expect(
+      validarTarjeta({ categoria: "Copas", competiciones: ["Champions League"] }, { categorias, tarjetas })
+    ).toMatchObject({ ok: true });
+  });
+
+  it("no acepta categorías que no están en el catálogo", () => {
+    expect(
+      validarTarjeta({ categoria: "Deportes", competiciones: ["LaLiga", "Tenis"] }, { categorias, tarjetas })
+    ).toEqual({ ok: false, error: "«Tenis» no es una categoría del catálogo" });
+  });
+
+  it("pide nombre y no repite el de otra tarjeta", () => {
+    expect(validarTarjeta({ categoria: " ", competiciones: ["LaLiga"] }, { categorias, tarjetas })).toEqual({
+      ok: false,
+      error: "Ponele un nombre al grupo",
+    });
+    expect(
+      validarTarjeta({ categoria: "champions league", competiciones: ["LaLiga"] }, { categorias, tarjetas })
+    ).toMatchObject({ ok: false, error: "Ya hay una tarjeta «Champions League»" });
+  });
+
+  it("al editar, las categorías que el grupo ya tenía siguen valiendo aunque no tengan eventos", () => {
+    const r = validarTarjeta(
+      { categoria: "Fútbol", competiciones: ["Copa Vieja", "LaLiga", "Liga Profesional Argentina"] },
+      { categorias, tarjetas, id: "futbol" }
+    );
+    expect(r).toEqual({
+      ok: true,
+      value: { categoria: "Fútbol", competiciones: ["Copa Vieja", "LaLiga", "Liga Profesional Argentina"] },
+    });
+    // Otra tarjeta no hereda la que ya no está en el catálogo.
+    expect(
+      validarTarjeta({ categoria: "Otra", competiciones: ["Copa Vieja"] }, { categorias, tarjetas })
+    ).toMatchObject({ ok: false });
+  });
+
+  it("un grupo se puede volver individual y al revés", () => {
+    expect(validarTarjeta({ categoria: "F1", competiciones: [] }, { categorias, tarjetas, id: "futbol" })).toEqual({
+      ok: true,
+      value: { categoria: "F1", competiciones: [] },
+    });
+    // Individual con un nombre que no es del catálogo: no (eso es un grupo).
+    expect(validarTarjeta({ categoria: "Fútbol", competiciones: [] }, { categorias, tarjetas, id: "futbol" })).toEqual({
+      ok: false,
+      error: "Elegí una categoría del catálogo",
+    });
+  });
+
+  it("tope de categorías y pedidos mal formados", () => {
+    const muchas = Array.from({ length: MAX_COMPETICIONES + 1 }, (_, i) => `C${i}`);
+    expect(
+      validarTarjeta({ categoria: "Todo", competiciones: muchas }, { categorias: muchas, tarjetas })
+    ).toMatchObject({ ok: false });
+    expect(validarTarjeta({ categoria: "X", competiciones: "LaLiga" }, { categorias, tarjetas })).toMatchObject({
+      ok: false,
+    });
+    expect(validarTarjeta({ categoria: "X", competiciones: [3] }, { categorias, tarjetas })).toMatchObject({ ok: false });
+  });
+});
+
 describe("linkCategoria", () => {
-  it("la tienda filtrada por la categoría", () => {
-    expect(linkCategoria("Fórmula 1")).toBe("/buscar?cat=F%C3%B3rmula%201");
+  it("individual: la tienda filtrada por la categoría", () => {
+    expect(linkCategoria(tarjeta("f1", { categoria: "Fórmula 1" }))).toBe("/buscar?cat=F%C3%B3rmula%201");
+  });
+
+  it("grupo: por el id de la tarjeta, así sobrevive a que se edite", () => {
+    expect(linkCategoria(tarjeta("abc-1", { categoria: "Fútbol", competiciones: ["LaLiga"] }))).toBe(
+      "/buscar?grupo=abc-1"
+    );
+  });
+});
+
+describe("gruposDeTienda", () => {
+  it("solo los grupos, con su nombre y sus categorías", () => {
+    const r = gruposDeTienda([
+      tarjeta("a", { categoria: "F1" }),
+      tarjeta("b", { categoria: "Fútbol", competiciones: ["LaLiga", "Premier League"] }),
+    ]);
+    expect(r).toEqual([{ id: "b", nombre: "Fútbol", competiciones: ["LaLiga", "Premier League"] }]);
+  });
+
+  it("las tarjetas que viajan a la home llevan sus categorías (sin nada de precio ni stock)", () => {
+    const [t] = tarjetasVisibles([tarjeta("b", { categoria: "Fútbol", competiciones: ["LaLiga"] })]);
+    expect(t.competiciones).toEqual(["LaLiga"]);
   });
 });

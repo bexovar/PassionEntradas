@@ -6,9 +6,11 @@ import EncuadreFoto from "@/components/admin/EncuadreFoto";
 import { MIN_RECORTE } from "@/lib/encuadre";
 import { plano, type OpcionCombo } from "@/lib/combo";
 import {
+  esGrupo,
   estadoTarjeta,
   MAX_CARRUSEL,
   MAX_CATEGORIA,
+  MAX_COMPETICIONES,
   MIN_CARRUSEL,
   type EstadoTarjeta,
   type TarjetaCarrusel,
@@ -19,11 +21,25 @@ import {
 // es una categoría del catálogo con su foto: no vence, se queda hasta que
 // alguien la saque. Cada foto se encuadra a 4:3 antes de subir
 // (EncuadreFoto). Los cambios se ven en la home sin desplegar.
+//
+// Una tarjeta es una categoría del catálogo ("Una categoría") o un grupo con
+// nombre propio que junta varias ("Varias juntas": Fútbol = Premier, LaLiga,
+// Liga Profesional...).
 
 const ESTADO: Record<EstadoTarjeta, { texto: string; clase: string }> = {
   visible: { texto: "Se muestra", clase: "bg-emerald-50 text-emerald-800" },
   sin_foto: { texto: "Sin foto, no se muestra", clase: "bg-amber-50 text-amber-800" },
 };
+
+// Lo que se está cargando o editando. `grupo` elige el modo; las
+// competiciones solo cuentan en modo grupo.
+type Borrador = { categoria: string; grupo: boolean; competiciones: string[] };
+const VACIO: Borrador = { categoria: "", grupo: false, competiciones: [] };
+const borradorDe = (t: TarjetaCarrusel): Borrador => ({
+  categoria: t.categoria,
+  grupo: esGrupo(t),
+  competiciones: [...(t.competiciones ?? [])],
+});
 
 // Foto elegida que falta encuadrar: para una tarjeta existente (id) o para
 // la nueva (id null).
@@ -42,9 +58,9 @@ export default function CarruselHomePanel({
   const [demo, setDemo] = useState(false);
   const [aviso, setAviso] = useState<{ tipo: "ok" | "error"; msg: string } | null>(null);
   const [ocupado, setOcupado] = useState(false);
-  const [nueva, setNueva] = useState("");
+  const [nueva, setNueva] = useState<Borrador>(VACIO);
   const [fotoNueva, setFotoNueva] = useState<{ blob: Blob; url: string } | null>(null);
-  const [editando, setEditando] = useState<{ id: string; categoria: string } | null>(null);
+  const [editando, setEditando] = useState<({ id: string } & Borrador) | null>(null);
   const [encuadrando, setEncuadrando] = useState<Encuadrando | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const destino = useRef<{ id: string | null; categoria: string } | null>(null);
@@ -75,10 +91,18 @@ export default function CarruselHomePanel({
     categorias
       .filter((c) => !conTarjeta.has(plano(c)) || (propia != null && plano(c) === plano(propia)))
       .map((c) => ({ clave: c, texto: c, valor: c }));
-  // La escrita, si es del catálogo (o la que la tarjeta ya tenía).
+  // Individual: la escrita, si es del catálogo (o la que la tarjeta ya tenía).
   const valida = (c: string, propia: string | null = null) =>
     !!c.trim() &&
     (categorias.some((x) => plano(x) === plano(c)) || (propia != null && plano(propia) === plano(c)));
+  // El nombre ya lo usa otra tarjeta.
+  const nombreUsado = (c: string, id: string | null) =>
+    tarjetas.some((t) => t.id !== id && plano(t.categoria) === plano(c));
+  function listo(b: Borrador, propia: TarjetaCarrusel | null): boolean {
+    if (!b.grupo) return valida(b.categoria, propia && !esGrupo(propia) ? propia.categoria : null);
+    return !!b.categoria.trim() && b.competiciones.length > 0 && !nombreUsado(b.categoria, propia?.id ?? null);
+  }
+  const datosDe = (b: Borrador) => ({ categoria: b.categoria, competiciones: b.grupo ? b.competiciones : [] });
 
   const ordenadas = [...tarjetas].sort((a, b) => a.orden - b.orden);
   const estados = new Map(ordenadas.map((t) => [t.id, estadoTarjeta(t, demo)]));
@@ -146,18 +170,20 @@ export default function CarruselHomePanel({
   async function agregar(ev: React.FormEvent) {
     ev.preventDefault();
     const form = new FormData();
-    form.append("categoria", nueva);
+    const datos = datosDe(nueva);
+    form.append("categoria", datos.categoria);
+    form.append("competiciones", JSON.stringify(datos.competiciones));
     if (fotoNueva) form.append("archivo", archivoDe(fotoNueva.blob));
     const data = await pedir("POST", form, false);
     if (data?.tarjeta) {
       setTarjetas((prev) => [...prev, data.tarjeta]);
-      setNueva("");
+      setNueva(VACIO);
       setFotoNueva(null);
       setAviso({
         tipo: "ok",
         msg: fotoNueva
-          ? "Categoría sumada. La home se actualiza en unos segundos."
-          : "Categoría sumada. Falta la foto: sin foto no se muestra.",
+          ? "Tarjeta sumada. La home se actualiza en unos segundos."
+          : "Tarjeta sumada. Falta la foto: sin foto no se muestra.",
       });
     }
   }
@@ -165,7 +191,7 @@ export default function CarruselHomePanel({
   async function guardarEdicion(ev: React.FormEvent) {
     ev.preventDefault();
     if (!editando) return;
-    const data = await pedir("PATCH", JSON.stringify({ id: editando.id, categoria: editando.categoria }));
+    const data = await pedir("PATCH", JSON.stringify({ id: editando.id, ...datosDe(editando) }));
     if (data?.tarjeta) {
       setTarjetas((prev) => prev.map((t) => (t.id === data.tarjeta.id ? data.tarjeta : t)));
       setEditando(null);
@@ -189,7 +215,31 @@ export default function CarruselHomePanel({
 
   const campo = "h-10 w-full rounded-lg border border-line bg-white px-3 text-sm focus:border-brand focus:outline-none";
 
-  // Función de render (no componente): así el input no se remonta al tipear.
+  // Funciones de render (no componentes): así los inputs no se remontan al tipear.
+  function campos(b: Borrador, set: (b: Borrador) => void, propia: TarjetaCarrusel | null) {
+    const modo = (grupo: boolean, texto: string) => (
+      <button
+        type="button"
+        onClick={() => set({ ...b, grupo })}
+        aria-pressed={b.grupo === grupo}
+        className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
+          b.grupo === grupo ? "bg-ink text-white" : "text-[#4A4E5E] hover:bg-canvas"
+        }`}
+      >
+        {texto}
+      </button>
+    );
+    return (
+      <div className="space-y-2">
+        <div className="inline-flex rounded-lg border border-line p-0.5" role="group" aria-label="Tipo de tarjeta">
+          {modo(false, "Una categoría")}
+          {modo(true, "Varias juntas")}
+        </div>
+        {b.grupo ? campoGrupo(b, set, propia) : campoCategoria(b.categoria, (categoria) => set({ ...b, categoria }), propia && !esGrupo(propia) ? propia.categoria : null)}
+      </div>
+    );
+  }
+
   function campoCategoria(valor: string, set: (c: string) => void, propia: string | null) {
     return (
       <label className="grid gap-1 text-xs font-medium text-[#4A4E5E]">
@@ -210,6 +260,73 @@ export default function CarruselHomePanel({
     );
   }
 
+  // Grupo: nombre libre y las categorías del catálogo que junta (más las que
+  // ya tenía, aunque hoy no tengan eventos).
+  function campoGrupo(b: Borrador, set: (b: Borrador) => void, propia: TarjetaCarrusel | null) {
+    const elegidas = new Set(b.competiciones.map(plano));
+    const opciones = [...categorias];
+    for (const c of propia?.competiciones ?? []) {
+      if (!opciones.some((x) => plano(x) === plano(c))) opciones.push(c);
+    }
+    opciones.sort((x, y) => x.localeCompare(y, "es"));
+    const alternar = (c: string) =>
+      set({
+        ...b,
+        competiciones: elegidas.has(plano(c))
+          ? b.competiciones.filter((x) => plano(x) !== plano(c))
+          : [...b.competiciones, c],
+      });
+    return (
+      <div className="space-y-2">
+        <label className="grid gap-1 text-xs font-medium text-[#4A4E5E]">
+          Nombre de la tarjeta
+          <input
+            className={campo}
+            value={b.categoria}
+            onChange={(e) => set({ ...b, categoria: e.target.value })}
+            maxLength={MAX_CATEGORIA}
+            placeholder="Por ejemplo: Fútbol"
+            required
+          />
+          {b.categoria.trim() && nombreUsado(b.categoria, propia?.id ?? null) && (
+            <span className="text-[11px] font-normal text-red-700">Ya hay una tarjeta con ese nombre.</span>
+          )}
+        </label>
+        <fieldset className="grid gap-1 text-xs font-medium text-[#4A4E5E]">
+          <legend className="mb-1">
+            Categorías que junta{" "}
+            <span className="font-normal text-muted">
+              ({b.competiciones.length} elegida{b.competiciones.length === 1 ? "" : "s"}, hasta {MAX_COMPETICIONES})
+            </span>
+          </legend>
+          {opciones.length === 0 ? (
+            <p className="font-normal text-muted">El catálogo no tiene categorías.</p>
+          ) : (
+            <div className="grid max-h-56 gap-x-4 gap-y-1 overflow-y-auto rounded-lg border border-line p-2 sm:grid-cols-2">
+              {opciones.map((c) => {
+                const enCatalogo = categorias.some((x) => plano(x) === plano(c));
+                return (
+                  <label key={c} className="flex items-center gap-2 py-0.5 font-normal text-ink">
+                    <input
+                      type="checkbox"
+                      checked={elegidas.has(plano(c))}
+                      onChange={() => alternar(c)}
+                      disabled={!elegidas.has(plano(c)) && b.competiciones.length >= MAX_COMPETICIONES}
+                    />
+                    <span>
+                      {c}
+                      {!enCatalogo && <span className="text-muted"> (hoy sin eventos)</span>}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </fieldset>
+      </div>
+    );
+  }
+
   return (
     <section className="card-shadow mt-6 overflow-hidden rounded-2xl" data-editando={encuadrando || editando ? "" : undefined}>
       <div className="surface-ink punch-b px-5 py-4 text-white">
@@ -221,8 +338,10 @@ export default function CarruselHomePanel({
         <div className="space-y-4 p-5">
           <p className="text-sm text-[#4A4E5E]">
             Lo que cargues acá es lo que se ve al final de la home, en este orden: entre {MIN_CARRUSEL} y{" "}
-            {MAX_CARRUSEL} categorías del catálogo, cada una con su foto. No vencen: una tarjeta se queda hasta que la
-            saques, aunque su categoría se quede sin eventos. Tocarla abre la tienda filtrada por esa categoría.{" "}
+            {MAX_CARRUSEL} tarjetas, cada una con su foto. Una tarjeta es una categoría del catálogo o un grupo con
+            nombre propio que junta varias (por ejemplo «Fútbol»). No vencen: una tarjeta se queda hasta que la
+            saques, aunque se quede sin eventos. Tocarla abre la tienda con los eventos de esa categoría o de todo el
+            grupo.{" "}
             <b>Sin foto no se muestra.</b> Los cambios se ven en la home sin desplegar.
           </p>
           <p className="text-xs text-muted">
@@ -283,11 +402,11 @@ export default function CarruselHomePanel({
                     </button>
                     {enEdicion ? (
                       <form className="min-w-0 flex-1 space-y-2" onSubmit={guardarEdicion}>
-                        {campoCategoria(editando.categoria, (categoria) => setEditando({ id: t.id, categoria }), t.categoria)}
+                        {campos(editando, (b) => setEditando({ id: t.id, ...b }), t)}
                         <div className="flex gap-2">
                           <button
                             type="submit"
-                            disabled={ocupado || !valida(editando.categoria, t.categoria)}
+                            disabled={ocupado || !listo(editando, t)}
                             className="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
                           >
                             Guardar
@@ -304,7 +423,12 @@ export default function CarruselHomePanel({
                     ) : (
                       <div className="min-w-0 flex-1">
                         <p className="font-semibold leading-tight">{t.categoria}</p>
-                        {!categorias.some((c) => plano(c) === plano(t.categoria)) && (
+                        {esGrupo(t) && (
+                          <p className="mt-0.5 text-xs text-muted">Junta: {t.competiciones.join(" · ")}</p>
+                        )}
+                        {!(esGrupo(t) ? t.competiciones : [t.categoria]).some((x) =>
+                          categorias.some((c) => plano(c) === plano(x))
+                        ) && (
                           <p className="mt-0.5 text-xs text-muted">
                             Hoy sin eventos en el catálogo: la tienda va a mostrar «no hay resultados».
                           </p>
@@ -335,7 +459,7 @@ export default function CarruselHomePanel({
                           ↓
                         </button>
                         <button
-                          onClick={() => setEditando({ id: t.id, categoria: t.categoria })}
+                          onClick={() => setEditando({ id: t.id, ...borradorDe(t) })}
                           disabled={ocupado}
                           className="h-8 rounded border border-line px-2 text-xs hover:bg-canvas disabled:opacity-30"
                         >
@@ -362,12 +486,12 @@ export default function CarruselHomePanel({
               <p className="text-xs text-muted">Ya hay {MAX_CARRUSEL} tarjetas: sacá una para sumar otra.</p>
             ) : (
               <form className="space-y-3 rounded-xl border border-dashed border-line p-4" onSubmit={agregar}>
-                <p className="text-sm font-semibold">Sumar una categoría</p>
-                {campoCategoria(nueva, setNueva, null)}
+                <p className="text-sm font-semibold">Sumar una tarjeta</p>
+                {campos(nueva, setNueva, null)}
                 <div className="flex flex-wrap items-center gap-3">
                   <button
                     type="button"
-                    onClick={() => elegirFoto({ id: null, categoria: nueva })}
+                    onClick={() => elegirFoto({ id: null, categoria: nueva.categoria })}
                     disabled={ocupado}
                     className="relative flex aspect-[4/3] w-28 items-center justify-center overflow-hidden rounded-md border-2 border-dashed border-line text-xs font-semibold text-muted hover:border-brand hover:text-brand disabled:opacity-40"
                   >
@@ -380,7 +504,7 @@ export default function CarruselHomePanel({
                   </button>
                   <button
                     type="submit"
-                    disabled={ocupado || !valida(nueva)}
+                    disabled={ocupado || !listo(nueva, null)}
                     className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
                   >
                     Sumar al carrusel
