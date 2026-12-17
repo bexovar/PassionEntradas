@@ -36,6 +36,7 @@ import { desempacarCatalogo, type CatalogoCompacto } from "@/lib/catalogo-compac
 import { useContextoWhatsApp } from "@/components/WhatsAppFlotante";
 import { badgeEvento } from "@/lib/badge-stock";
 import TicketMark from "@/components/TicketMark";
+import { PanelLink } from "@/components/tienda/PanelLink";
 
 // Idioma elegido: default español; se recuerda entre visitas.
 function useLang() {
@@ -703,7 +704,16 @@ function RankList({ eventos, lang }: { eventos: EventoHome[]; lang: Lang }) {
 // Orden (TKT-14): buscador y categorías arriba, destacados en el medio,
 // próximos abajo. "Cómo funciona" y "Por qué TicketMirror" no van acá: son
 // para el que está decidiendo si registrarse, y viven en la home pública.
-export function StorefrontHome({ resumen, carrusel = [] }: { resumen: ResumenHome; carrusel?: TarjetaCarrusel[] }) {
+export function StorefrontHome({
+  resumen,
+  carrusel = [],
+  panel = null,
+}: {
+  resumen: ResumenHome;
+  carrusel?: TarjetaCarrusel[];
+  // Solo staff: a dónde lleva el botón "Panel" (lib/ruteo.ts, panelDe).
+  panel?: string | null;
+}) {
   const router = useRouter();
   const [lang, setLang] = useLang();
   const [q, setQ] = useState("");
@@ -726,6 +736,7 @@ export function StorefrontHome({ resumen, carrusel = [] }: { resumen: ResumenHom
         <div className="toprow">
           <Wordmark />
           <div className="mast-right">
+            <PanelLink href={panel} label={t.panelStaff} />
             <LangToggle lang={lang} onChange={setLang} />
             <MapaNavLink label={t.mapa.nav} />
             <Campana lang={lang} />
@@ -925,10 +936,13 @@ function Select({
 export function StorefrontCatalog({
   catalogo,
   grupos = [],
+  panel = null,
 }: {
   catalogo: CatalogoCompacto;
   // Los grupos del carrusel de la home: su link trae ?grupo=<id>.
   grupos?: GrupoTienda[];
+  // Solo staff: a dónde lleva el botón "Panel" (lib/ruteo.ts, panelDe).
+  panel?: string | null;
 }) {
   const params = useSearchParams();
   const [lang, setLang] = useLang();
@@ -1055,6 +1069,7 @@ export function StorefrontCatalog({
         <div className="toprow">
           <Wordmark />
           <div className="mast-right">
+            <PanelLink href={panel} label={t.panelStaff} />
             <LangToggle lang={lang} onChange={setLang} />
             <MapaNavLink label={t.mapa.nav} />
             <Campana lang={lang} />

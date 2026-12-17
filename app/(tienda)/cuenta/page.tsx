@@ -1,8 +1,9 @@
 import { redirect } from "next/navigation";
 import { createAdminSupabase } from "@/lib/supabase/server";
 import { getRol, puedeVerTienda } from "@/lib/auth";
+import { panelDe } from "@/lib/ruteo";
 import { CuentaCliente, type PerfilInicial } from "@/components/tienda/CuentaCliente";
-import { isMock } from "@/lib/mock-db";
+import { isMock, MOCK_USER } from "@/lib/mock-db";
 import { usuarioVerificado } from "@/lib/usuario-verificado";
 
 // Mi cuenta del cliente en la tienda: perfil (nombre/teléfono/dirección),
@@ -16,10 +17,13 @@ function metaStr(meta: Record<string, unknown>, key: string): string {
 
 export default async function CuentaTiendaPage() {
   let perfil: PerfilInicial = { nombre: "", telefono: "", legajo: "", lang: null };
+  // Botón "Panel" del header, solo para el staff. Demo: el admin demo.
+  let panel: string | null = panelDe(MOCK_USER.rol);
 
   if (!isMock()) {
     const user = await usuarioVerificado();
     if (!user || !puedeVerTienda(getRol(user))) redirect("/ingresar");
+    panel = panelDe(getRol(user));
     const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
     const lang = metaStr(meta, "lang");
     let nombre = metaStr(meta, "nombre");
@@ -55,5 +59,5 @@ export default async function CuentaTiendaPage() {
     perfil = { nombre: "Demo Cliente", telefono: "+54 11 5555 1234", legajo: "20-31222333-9", lang: null };
   }
 
-  return <CuentaCliente mock={isMock()} perfil={perfil} />;
+  return <CuentaCliente mock={isMock()} perfil={perfil} panel={panel} />;
 }

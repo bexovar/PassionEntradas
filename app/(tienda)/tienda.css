@@ -984,6 +984,19 @@ html:has(.lp-modal[open]) { overflow: hidden; }
 .mapa-nav svg { width: 17px; height: 17px; }
 .mapa-nav:hover { background: var(--ink); color: var(--field); }
 
+/* Botón "Panel" del header (solo staff, components/tienda/PanelLink): lleno
+   de tinta para que no se confunda con la navegación de la tienda. */
+.panel-nav {
+  display: inline-flex; align-items: center; gap: 7px; flex-shrink: 0;
+  background: var(--ink); border: 1px solid var(--ink); color: var(--field);
+  font-family: var(--font-mono), monospace; font-size: 12px; font-weight: 700;
+  text-transform: uppercase; letter-spacing: .06em; padding: 8px 12px;
+  transition: .12s;
+}
+.tienda a.panel-nav { color: var(--field); }
+.panel-nav svg { width: 15px; height: 15px; }
+.panel-nav:hover { background: var(--cobalt); border-color: var(--cobalt); }
+
 .mapa-block { padding-top: 26px; }
 
 /* Marco del mapa: tarjeta con borde e ink-shadow, tierra en tinta sobre
@@ -1437,6 +1450,7 @@ html:has(.lp-modal[open]) { overflow: hidden; }
   .lp-nav-login,
   .lang-btn,
   .mapa-nav,
+  .panel-nav,
   .campana-btn {
     min-height: 40px;
     display: inline-flex;

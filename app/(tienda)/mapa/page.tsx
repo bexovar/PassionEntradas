@@ -3,13 +3,14 @@ import { normalizarPrecios } from "@/lib/tickets";
 import { empacarCatalogo } from "@/lib/catalogo-compacto";
 import { MapaEventos } from "@/components/tienda/MapaEventos";
 import { requireAccesoTienda } from "@/lib/tienda-guard";
+import { panelDe } from "@/lib/ruteo";
 
 // Mapa mundial del catálogo: zona logueada, mismo gating que /entradas y
 // /buscar (staff o cliente aprobado).
 export const dynamic = "force-dynamic";
 
 export default async function MapaPage() {
-  await requireAccesoTienda();
+  const rol = await requireAccesoTienda();
 
   let rows: Awaited<ReturnType<typeof fetchTickets>> = [];
   let cfg: Awaited<ReturnType<typeof fetchConfigTienda>> = {
@@ -24,5 +25,5 @@ export default async function MapaPage() {
   }
   // Interruptor del panel: con Passion apagado quedan solo las propias.
   if (!cfg.portalActivo) rows = rows.filter((t) => t.source !== "portal");
-  return <MapaEventos catalogo={empacarCatalogo(normalizarPrecios(rows, cfg))} />;
+  return <MapaEventos catalogo={empacarCatalogo(normalizarPrecios(rows, cfg))} panel={panelDe(rol)} />;
 }

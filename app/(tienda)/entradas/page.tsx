@@ -3,6 +3,7 @@ import { normalizarPrecios } from "@/lib/tickets";
 import { StorefrontHome } from "@/components/tienda/Storefront";
 import { requireAccesoTienda } from "@/lib/tienda-guard";
 import { resumenHome } from "@/lib/resumen-home";
+import { panelDe } from "@/lib/ruteo";
 
 // Home de la tienda (entradas de Passion). Antes vivía en "/", ahora es la
 // zona logueada: la landing pública quedó en "/" y tanto el middleware como
@@ -13,7 +14,7 @@ import { resumenHome } from "@/lib/resumen-home";
 export const dynamic = "force-dynamic";
 
 export default async function EntradasHome() {
-  await requireAccesoTienda();
+  const rol = await requireAccesoTienda();
 
   let rows: Awaited<ReturnType<typeof fetchTickets>> = [];
   let cfg: Awaited<ReturnType<typeof fetchConfigTienda>> = {
@@ -39,6 +40,7 @@ export default async function EntradasHome() {
     <StorefrontHome
       resumen={resumenHome(normalizarPrecios(rows, cfg), await destacadosP)}
       carrusel={await carruselP}
+      panel={panelDe(rol)}
     />
   );
 }

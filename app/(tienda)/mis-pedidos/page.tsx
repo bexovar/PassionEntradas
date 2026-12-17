@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { createAdminSupabase } from "@/lib/supabase/server";
 import { getRol, puedeVerTienda } from "@/lib/auth";
+import { panelDe } from "@/lib/ruteo";
 import { clientePuedeCancelar, clientePuedePedirCancelacion, estadoPublicoDe, type EstadoConsulta, type Moneda } from "@/lib/operaciones";
 import { estadoCotizacion } from "@/lib/cotizaciones";
 import { textoPagoDe } from "@/lib/textos";
@@ -161,6 +162,8 @@ const masNuevoPrimero = (a: PedidoView, b: PedidoView) =>
 
 export default async function MisPedidosPage() {
   let pedidos: PedidoView[] = [];
+  // Botón "Panel" del header, solo para el staff. Demo: el admin demo.
+  let panel: string | null = panelDe(MOCK_USER.rol);
 
   if (isMock()) {
     const yo = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
@@ -179,6 +182,7 @@ export default async function MisPedidosPage() {
   } else {
     const user = await usuarioVerificado();
     if (!user || !puedeVerTienda(getRol(user))) redirect("/ingresar");
+    panel = panelDe(getRol(user));
 
     // Las tablas son deny-all para el cliente; leemos con service role,
     // filtrando por su cliente_id. TKT-10: si es administrador de su
@@ -257,5 +261,5 @@ export default async function MisPedidosPage() {
     ].sort(masNuevoPrimero);
   }
 
-  return <MisPedidos pedidos={pedidos} />;
+  return <MisPedidos pedidos={pedidos} panel={panel} />;
 }
