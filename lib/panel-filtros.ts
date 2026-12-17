@@ -23,6 +23,8 @@ export type Filtro =
   | "pendiente_pago_proveedor"
   | "esperando_envio_proveedor"
   | "listo_para_enviar"
+  // TKT-34: entregadas sin pago, el cliente debe.
+  | "entregada_con_deuda"
   // Mismas reglas que las métricas de plata (ver computeMetrics).
   | "cobradas"
   | "sin_cobrar"
@@ -50,6 +52,7 @@ const ETIQUETA_TARJETA: Partial<Record<Filtro, string>> = {
   pendiente_pago_proveedor: "Pendiente de pago al proveedor",
   esperando_envio_proveedor: "Esperando envío del proveedor",
   listo_para_enviar: "Listo para enviar al cliente",
+  entregada_con_deuda: "Cliente debe",
   cobradas: "Con pago confirmado",
   sin_cobrar: "Capital comprometido",
 };
@@ -79,6 +82,7 @@ const FILTRO_ETAPA = new Set<Filtro>([
   "pendiente_pago_proveedor",
   "esperando_envio_proveedor",
   "listo_para_enviar",
+  "entregada_con_deuda",
 ]);
 
 // Links viejos (avisos, emails, marcadores): siguen abriendo lo mismo.

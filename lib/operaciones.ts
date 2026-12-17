@@ -228,6 +228,10 @@ export type EstadoPublico =
   // TKT-18: avisó que pagó (tocó "Ya pagué"); falta que lo veamos en el banco.
   | "pago_informado"
   | "pago_recibido"
+  // TKT-34: se la entregamos antes de que pague (lo decide el equipo).
+  | "entregada_pago_pendiente"
+  // TKT-34: ya la tiene, avisó que pagó y falta que lo veamos en el banco.
+  | "entregada_verificando_pago"
   | "entregada"
   // TKT-18: no se consiguió la entrada; la plata vuelve.
   | "reembolso"
@@ -287,6 +291,11 @@ export function estadoPublicoDe(op: HitosPublicos): EstadoPublico {
   if (op.status === "cancelada") return "cancelada";
   if (op.reembolsado_at) return "reembolsado";
   if (op.reembolso_at) return "reembolso";
+  // Entregada sin pago (TKT-34): debe hasta que verificamos el pago; si ya
+  // avisó que pagó, ve que lo estamos verificando.
+  if (op.cerrada_at && !op.pago_confirmado_at) {
+    return op.pago_informado_at ? "entregada_verificando_pago" : "entregada_pago_pendiente";
+  }
   if (op.cerrada_at) return "entregada";
   if (op.pago_confirmado_at) return "pago_recibido";
   if (op.pago_informado_at) return "pago_informado";
@@ -295,9 +304,13 @@ export function estadoPublicoDe(op: HitosPublicos): EstadoPublico {
   return "pedido_confirmado";
 }
 
-/** "Ya pagué" (TKT-18): se le pidió el pago y todavía no avisó ni lo vimos. */
+/**
+ * "Ya pagué" (TKT-18): se le pidió el pago y todavía no avisó ni lo vimos. Con
+ * la entrada ya entregada sin pago (TKT-34) también: sigue debiendo.
+ */
 export function clientePuedeInformarPago(op: HitosPublicos): boolean {
-  return estadoPublicoDe(op) === "listo_para_pagar";
+  const e = estadoPublicoDe(op);
+  return e === "listo_para_pagar" || e === "entregada_pago_pendiente";
 }
 
 /**
@@ -319,7 +332,13 @@ export function clientePuedeCancelar(op: HitosPublicos): boolean {
 export function clientePuedePedirCancelacion(op: HitosPublicos): boolean {
   const e = estadoPublicoDe(op);
   // Con "Ya pagué" la plata está en camino: cancelar ya lo resuelve el equipo.
-  return e === "pago_informado" || e === "pago_recibido" || e === "entregada";
+  return (
+    e === "pago_informado" ||
+    e === "pago_recibido" ||
+    e === "entregada_pago_pendiente" ||
+    e === "entregada_verificando_pago" ||
+    e === "entregada"
+  );
 }
 
 // Lo que ve el CLIENTE (link de seguimiento y Mis pedidos): 3 pasos, y cada
@@ -335,8 +354,8 @@ export type PasoCliente = {
 };
 
 const PASO_TXT = {
-  es: { recibido: "Recibido", confirmado: "Confirmado", paraPagar: "Para pagar", pagado: "Pagado", entregada: "Entregada" },
-  en: { recibido: "Received", confirmado: "Confirmed", paraPagar: "To pay", pagado: "Paid", entregada: "Delivered" },
+  es: { recibido: "Recibido", confirmado: "Confirmado", paraPagar: "Para pagar", verificando: "Verificando el pago", pagado: "Pagado", entregada: "Entregada" },
+  en: { recibido: "Received", confirmado: "Confirmed", paraPagar: "To pay", verificando: "Verifying payment", pagado: "Paid", entregada: "Delivered" },
 } as const;
 
 /** Los 3 pasos del cliente; null si no aplica (cancelada, reembolso o consulta sin precio). */
@@ -344,15 +363,26 @@ export function pasosCliente(e: EstadoPublico, lang: "es" | "en" = "es"): PasoCl
   if (e === "cancelada" || e === "consulta_recibida" || e === "reembolso" || e === "reembolsado") return null;
   const t = PASO_TXT[lang];
   const confirmado = e !== "pedido_recibido";
-  // Avisó que pagó: para él ya pagó (TKT-18), el paso cambia en el momento.
-  const pagado = e === "pago_informado" || e === "pago_recibido" || e === "entregada";
+  // Entregada sin pago (TKT-34): la entrega está hecha y el pago es lo que falta.
+  if (e === "entregada_pago_pendiente" || e === "entregada_verificando_pago") {
+    const verificando = e === "entregada_verificando_pago";
+    return [
+      { key: "pedido", label: t.confirmado, estado: "hecho" },
+      { key: "pago", label: verificando ? t.verificando : t.paraPagar, estado: "actual" },
+      { key: "entrega", label: t.entregada, estado: "hecho" },
+    ];
+  }
+  // Avisó que pagó: el paso cambia en el momento (TKT-18) a "Verificando el
+  // pago" (TKT-34), y queda hecho cuando lo verificamos.
+  const verificando = e === "pago_informado";
+  const pagado = e === "pago_recibido" || e === "entregada";
   const entregada = e === "entregada";
   return [
     { key: "pedido", label: confirmado ? t.confirmado : t.recibido, estado: confirmado ? "hecho" : "actual" },
     {
       key: "pago",
-      label: pagado ? t.pagado : t.paraPagar,
-      estado: pagado ? "hecho" : e === "listo_para_pagar" ? "actual" : "pendiente",
+      label: pagado ? t.pagado : verificando ? t.verificando : t.paraPagar,
+      estado: pagado ? "hecho" : e === "listo_para_pagar" || verificando ? "actual" : "pendiente",
     },
     {
       key: "entrega",
@@ -367,8 +397,11 @@ export const ESTADO_PUBLICO_LABEL: Record<EstadoPublico, string> = {
   pedido_recibido: "Recibido",
   pedido_confirmado: "Confirmado",
   listo_para_pagar: "Para pagar",
-  pago_informado: "Pago recibido",
+  // TKT-34: hasta que lo vemos en el banco, "Verificando el pago".
+  pago_informado: "Verificando el pago",
   pago_recibido: "Pagado",
+  entregada_pago_pendiente: "Entregada · pago pendiente",
+  entregada_verificando_pago: "Entregada · verificando el pago",
   entregada: "Entregada",
   reembolso: "Reembolso en proceso",
   reembolsado: "Reembolsado",
@@ -382,6 +415,8 @@ export const ESTADO_PUBLICO_COLOR: Record<EstadoPublico, string> = {
   listo_para_pagar: "#B07A14",
   pago_informado: "#6C5BF2",
   pago_recibido: "#6C5BF2",
+  entregada_pago_pendiente: "#B07A14",
+  entregada_verificando_pago: "#6C5BF2",
   entregada: "#171B2B",
   reembolso: "#C2410C",
   reembolsado: "#5F6577",
@@ -420,9 +455,9 @@ export function semaforoDe(
   diasAviso: number = SEMAFORO_DIAS_AVISO
 ): Semaforo {
   if (op.status === "cancelada") return "gris";
-  // Entregada gana siempre: una vez entregada no vuelve a ser urgente
-  // aunque el evento ya haya pasado.
-  if (op.cerrada_at) return "verde";
+  // Entregada (y cobrada) gana siempre: no vuelve a ser urgente aunque el
+  // evento ya haya pasado. Entregada sin pago (TKT-34) sigue el semáforo.
+  if (op.cerrada_at && op.pago_confirmado_at) return "verde";
   const dias = diasHastaEvento(op.fecha_evento);
   // Sin fecha no hay contra qué medir la urgencia: nunca es roja.
   if (dias != null && dias <= diasAviso) return "rojo";
@@ -523,6 +558,9 @@ export type StatusAction =
   | { action: "pago"; done: boolean }
   | { action: "proveedor"; done: boolean }
   | { action: "cerrar"; done: boolean }
+  // TKT-34: la excepción del equipo. Marca la entrega sin el pago verificado;
+  // se deshace desmarcando «Entregada al cliente» (cerrar, done: false).
+  | { action: "entregar_sin_pago" }
   // TKT-21: el cliente avisó que pagó (lo marca el admin si avisa por WhatsApp).
   | { action: "informar"; done: boolean }
   // Pedir (o volver a pedir, en un vencido) el pago: arranca las 24 h.

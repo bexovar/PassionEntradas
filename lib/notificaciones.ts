@@ -14,6 +14,8 @@ export type TipoAvisoCliente = "pedido_confirmado" | "para_pagar" | "entregada" 
 const AVISO_DE_ESTADO: Partial<Record<EstadoPublico, TipoAvisoCliente>> = {
   pedido_confirmado: "pedido_confirmado",
   listo_para_pagar: "para_pagar",
+  // TKT-34: entregada sin pago también le avisa que tiene la entrada.
+  entregada_pago_pendiente: "entregada",
   entregada: "entregada",
 };
 
@@ -27,6 +29,8 @@ const PASO: Partial<Record<EstadoPublico, number>> = {
   listo_para_pagar: 2,
   pago_informado: 3,
   pago_recibido: 3,
+  entregada_pago_pendiente: 4,
+  entregada_verificando_pago: 4,
   entregada: 4,
 };
 

@@ -19,6 +19,7 @@ import { fechaDia, fechaHora } from "@/lib/fechas";
 import { useContextoWhatsApp } from "@/components/WhatsAppFlotante";
 import { mensajeWa } from "@/lib/whatsapp-flotante";
 import TicketMark from "@/components/TicketMark";
+import { deudaDelCliente } from "@/lib/deuda";
 
 export type PedidoView = {
   id: string;
@@ -74,6 +75,8 @@ const ESTADO_CLASS: Record<PedidoView["estado"], string> = {
   listo_para_pagar: "mp-e-pagar",
   pago_informado: "mp-e-curso",
   pago_recibido: "mp-e-curso",
+  entregada_pago_pendiente: "mp-e-pagar",
+  entregada_verificando_pago: "mp-e-curso",
   entregada: "mp-e-cerrada",
   reembolso: "mp-e-cancelada",
   reembolsado: "mp-e-cancelada",
@@ -168,6 +171,8 @@ export function MisPedidos({ pedidos }: { pedidos: PedidoView[] }) {
     }
   }
 
+  const deuda = deudaDelCliente(pedidos);
+
   // "Ya pagué" (TKT-18): avisa que mandó la plata y el pedido cambia de
   // estado en el momento, sin esperar a que lo veamos en el banco.
   async function yaPague(p: PedidoView) {
@@ -251,6 +256,16 @@ export function MisPedidos({ pedidos }: { pedidos: PedidoView[] }) {
           <p>{mp.sub}</p>
         </div>
 
+        {/* TKT-34: solo si debe (se le entregó sin que pagara). */}
+        {deuda.length > 0 && (
+          <div className="mp-resumen mp-resumen-debe">
+            <span className="mp-resumen-label">{mp.debe}</span>
+            <span className="mp-resumen-monto">
+              {deuda.map((d) => formatMonto(d.debe, d.moneda, { sinDecimales: true })).join(" + ")}
+            </span>
+          </div>
+        )}
+
         {error && (
           <p className="mp-error" role="alert">
             {error}
@@ -288,9 +303,9 @@ export function MisPedidos({ pedidos }: { pedidos: PedidoView[] }) {
                   p.estado !== "reembolsado" && (
                   <Pasos estado={p.estado as EstadoPublico} lang={lang} />
                 )}
-                {p.estado === "listo_para_pagar" && (
+                {(p.estado === "listo_para_pagar" || p.estado === "entregada_pago_pendiente") && (
                   <div className="mp-pago">
-                    <strong>{mp.comoPagar}</strong>
+                    <strong>{p.estado === "listo_para_pagar" ? mp.comoPagar : mp.comoPagarDeuda}</strong>
                     {p.textoPago ? (
                       <p className="mp-pago-texto">{p.textoPago}</p>
                     ) : (

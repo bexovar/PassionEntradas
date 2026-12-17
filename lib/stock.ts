@@ -35,6 +35,7 @@ export function movimientoDeStock(action: StatusAction, antes: Estado, despues: 
     // TKT-21: pedir el pago, el aviso del cliente y el reembolso no mueven
     // stock (el reembolso es justamente que el proveedor no tenía).
     case "pedir_pago":
+    case "entregar_sin_pago":
     case "informar":
     case "reembolso":
     case "reembolsado":

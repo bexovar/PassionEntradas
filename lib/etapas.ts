@@ -20,6 +20,12 @@
 // mientras no haya marcado otro que dependa de él (`puedeMarcar` /
 // `puedeDesmarcar`, que usan la API y el panel).
 //
+// Excepción (TKT-34): «Entregada sin pago». Con el proveedor pago y la entrada
+// en mano, el equipo puede mandarle la entrada a un cliente de confianza antes
+// de que pague. Escribe el mismo hito (`cerrada_at`), pero sin el pago queda
+// en "Entregada · cliente debe" hasta que se verifica el pago. El cliente no
+// tiene esta opción: la marca solo el equipo (`puedeEntregarSinPago`).
+//
 // "A cotizar" (la primera de las ocho) no es una operación: es una consulta
 // sin precio (ver lib/cotizaciones.ts). El panel la cuenta desde ahí.
 
@@ -33,6 +39,7 @@ export type Etapa =
   | "pendiente_pago_proveedor"
   | "esperando_envio_proveedor"
   | "listo_para_enviar"
+  | "entregada_con_deuda"
   | "entregada"
   | "reembolso_pendiente"
   | "reembolsado"
@@ -100,6 +107,8 @@ export function etapaDe(op: OpEtapa, ahora: Date = new Date()): Etapa {
   if (op.reembolsado_at) return "reembolsado";
   if (op.reembolso_at) return "reembolso_pendiente";
   if (necesitaConfirmar(op)) return "pendiente_confirmar";
+  // Entregada sin pago (TKT-34): ya la tiene, falta que pague.
+  if (op.cerrada_at && !op.pago_confirmado_at) return "entregada_con_deuda";
   if (!op.pago_confirmado_at) {
     if (op.pago_informado_at) return "pago_informado";
     const vence = venceElPago(op);
@@ -126,6 +135,29 @@ export function puedeMarcar(op: OpEtapa, h: Hito): boolean {
   // Avisar que pagó no tiene sentido con el pago ya verificado.
   if (h === "informar" && op.pago_confirmado_at) return false;
   return REQUIERE[h].every((r) => hecho(op, r));
+}
+
+/**
+ * «Entregada sin pago» (TKT-34): la excepción que marca el equipo. Pide lo
+ * mismo que la entrega (pago al proveedor y entrada del proveedor) salvo el
+ * pago verificado. Con el pago ya verificado es la entrega normal.
+ */
+export function puedeEntregarSinPago(op: OpEtapa): boolean {
+  if (quieta(op) || hecho(op, "cerrar") || necesitaConfirmar(op)) return false;
+  if (op.pago_confirmado_at) return false;
+  return hecho(op, "proveedor") && hecho(op, "entrada");
+}
+
+/** Por qué no se puede marcar «Entregada sin pago» (null: se puede). */
+export function motivoNoEntregarSinPago(op: OpEtapa): string | null {
+  if (puedeEntregarSinPago(op)) return null;
+  if (op.status === "cancelada") return "La operación está cancelada; reabrila para editar hitos";
+  if (op.reembolso_at) return "La operación está en reembolso; sacala del reembolso para editar hitos";
+  if (hecho(op, "cerrar")) return "«Entregada al cliente» ya está marcado";
+  if (necesitaConfirmar(op)) return "Primero confirmá el pedido";
+  if (op.pago_confirmado_at) return "El pago ya está verificado: marcá «Entregada al cliente»";
+  if (!hecho(op, "proveedor")) return "Primero marcá «Pago al proveedor»";
+  return "Primero marcá «Entrada del proveedor»";
 }
 
 /** El paso marcado que impide desmarcar `h` (undefined: nada lo impide). */
@@ -163,9 +195,12 @@ export function pasoSiguiente(op: OpEtapa): Hito | null {
   return orden.find((h) => puedeMarcar(op, h)) ?? null;
 }
 
-/** Se puede pedir (o volver a pedir) el pago: confirmada y sin pagar. */
+/**
+ * Se puede pedir (o volver a pedir) el pago: confirmada y sin pagar. Con la
+ * entrada ya entregada (TKT-34) no: ya ve que debe y tiene el botón "Ya pagué".
+ */
 export function puedePedirPago(op: OpEtapa): boolean {
-  if (quieta(op) || necesitaConfirmar(op)) return false;
+  if (quieta(op) || necesitaConfirmar(op) || op.cerrada_at) return false;
   return !op.pago_confirmado_at && !op.pago_informado_at;
 }
 
@@ -191,6 +226,7 @@ export const ETAPA_LABEL: Record<Etapa, string> = {
   pendiente_pago_proveedor: "Pendiente de pago al proveedor",
   esperando_envio_proveedor: "Esperando envío del proveedor",
   listo_para_enviar: "Listo para enviar al cliente",
+  entregada_con_deuda: "Entregada · cliente debe",
   entregada: "Entregada",
   reembolso_pendiente: "Reembolso pendiente",
   reembolsado: "Reembolsada",
@@ -206,6 +242,7 @@ export const ETAPA_ACCION: Record<Etapa, string> = {
   pendiente_pago_proveedor: "Pago verificado: falta comprarle al proveedor.",
   esperando_envio_proveedor: "Pagado al proveedor: falta que mande la entrada.",
   listo_para_enviar: "La entrada llegó: mandásela al cliente.",
+  entregada_con_deuda: "Se entregó sin cobrar: falta que el cliente pague o verificar su pago.",
   entregada: "Operación terminada.",
   reembolso_pendiente: "No se consiguió la entrada: devolvele la plata al cliente.",
   reembolsado: "Se le devolvió la plata al cliente.",
@@ -220,6 +257,7 @@ export const ETAPA_COLOR: Record<Etapa, string> = {
   pendiente_pago_proveedor: "#1F33E0",
   esperando_envio_proveedor: "#0E7490",
   listo_para_enviar: "#0D9377",
+  entregada_con_deuda: "#B91C1C",
   entregada: "#171B2B",
   reembolso_pendiente: "#C2410C",
   reembolsado: "#5F6577",
@@ -227,8 +265,11 @@ export const ETAPA_COLOR: Record<Etapa, string> = {
 };
 
 // Las ocho del tablero, en el orden de la operación. "a_cotizar" son las
-// consultas; las demás, etapas de operaciones.
-export type EtapaPanel = "a_cotizar" | Exclude<Etapa, "entregada" | "reembolso_pendiente" | "reembolsado" | "cancelada">;
+// consultas; las demás, etapas de operaciones. Las entregadas con deuda
+// (TKT-34) tienen su propio bloque en el Panel ("Deuda de clientes").
+export type EtapaPanel =
+  | "a_cotizar"
+  | Exclude<Etapa, "entregada" | "entregada_con_deuda" | "reembolso_pendiente" | "reembolsado" | "cancelada">;
 
 export const ETAPAS_PANEL: { key: EtapaPanel; label: string; color: string }[] = [
   { key: "a_cotizar", label: "A cotizar", color: "#B07A14" },

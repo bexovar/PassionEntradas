@@ -1234,6 +1234,17 @@ html:has(.lp-modal[open]) { overflow: hidden; }
 .mp-paso.is-done .mp-paso-label { color: var(--ink); }
 .mp-paso.is-actual .mp-paso-dot { border-color: var(--cobalt); color: var(--cobalt); box-shadow: 0 0 0 3px #e6e9fb; }
 .mp-paso.is-actual .mp-paso-label { color: var(--cobalt); }
+/* TKT-34: lo que debe (solo si se le entregó sin que pagara). */
+.mp-resumen {
+  margin: 0 0 18px; padding: 10px 14px; display: flex; flex-wrap: wrap;
+  align-items: baseline; justify-content: space-between; gap: 4px 12px;
+  border: 1.5px solid #b91c1c; background: #fdecec;
+}
+.mp-resumen-label {
+  font-family: var(--font-mono), monospace; font-size: 11px; font-weight: 700;
+  text-transform: uppercase; letter-spacing: .08em; color: #b91c1c;
+}
+.mp-resumen-monto { font-family: var(--font-mono), monospace; font-size: 18px; font-weight: 700; color: #b91c1c; }
 .mp-pago {
   margin-top: 14px; padding: 12px 14px; background: #fff7e0; border: 1.5px solid #b07a14;
   display: grid; gap: 8px; justify-items: start;

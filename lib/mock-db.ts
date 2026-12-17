@@ -47,7 +47,7 @@ import { filaDeActividad, type Actividad, type NuevaActividad } from "@/lib/acti
 import { codigoNoCorregir, codigoNoEliminar, type Importes } from "@/lib/corregir-venta";
 import type { DatosTarjeta, TarjetaCarrusel } from "@/lib/carrusel";
 import type { DatosDestacado, Destacado } from "@/lib/destacados";
-import { COLUMNA_HITO, motivoBloqueo, puedePedirPago, puedePedirReembolso } from "@/lib/etapas";
+import { COLUMNA_HITO, motivoBloqueo, motivoNoEntregarSinPago, puedePedirPago, puedePedirReembolso } from "@/lib/etapas";
 import { nombreDePila } from "@/lib/seguimiento-publico";
 import { modoDemo } from "@/lib/entorno";
 import {
@@ -609,6 +609,14 @@ export function mockApplyAction(
         op.confirmada_por = MOCK_USER.email;
       }
       // Entregar ya no mueve stock: se descuenta al pagar (ver lib/stock.ts).
+      break;
+    }
+    case "entregar_sin_pago": {
+      // Espejo de la API (TKT-34).
+      const bloqueo = motivoNoEntregarSinPago(op);
+      if (bloqueo) return { ok: false, status: 409, error: bloqueo };
+      op.cerrada_at = new Date().toISOString();
+      op.cerrada_por = MOCK_USER.email;
       break;
     }
     case "confirmar": {

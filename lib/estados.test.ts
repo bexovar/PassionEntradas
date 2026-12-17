@@ -257,13 +257,13 @@ describe("semaforoDe", () => {
     return d.toISOString().slice(0, 10);
   };
 
-  it("verde cuando está entregada", () => {
-    expect(semaforoDe({ ...hitos({ cerrada_at: AYER }), fecha_evento: enDias(30) })).toBe("verde");
+  it("verde cuando está entregada y cobrada", () => {
+    expect(semaforoDe({ ...hitos({ cerrada_at: AYER, pago_confirmado_at: AYER }), fecha_evento: enDias(30) })).toBe("verde");
   });
 
   // Entregada manda: pasó el evento pero ya cumplimos, no hay nada urgente.
   it("entregada sigue verde aunque el evento ya haya pasado", () => {
-    expect(semaforoDe({ ...hitos({ cerrada_at: AYER }), fecha_evento: enDias(-10) })).toBe("verde");
+    expect(semaforoDe({ ...hitos({ cerrada_at: AYER, pago_confirmado_at: AYER }), fecha_evento: enDias(-10) })).toBe("verde");
   });
 
   it("rojo si el evento ya pasó y no se entregó", () => {

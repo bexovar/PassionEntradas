@@ -102,11 +102,24 @@ export type CuentaCliente = ClienteCuenta & {
 export type OpDeCliente = CompraDeCliente & {
   created_at: string;
   cerrada_at: string | null;
+  // TKT-34: entregada sin pago verificado = el cliente debe.
+  pago_confirmado_at?: string | null;
 };
+
+/** Entregada sin pago (TKT-34): lo que el cliente debe. */
+function debeOp(op: OpDeCliente): boolean {
+  return op.status !== "cancelada" && !!op.cerrada_at && !op.pago_confirmado_at;
+}
+
+const comoLista = (m: Map<string, number>) =>
+  Array.from(m.entries())
+    .map(([moneda, total]) => ({ moneda, total }))
+    .sort((x, y) => y.total - x.total);
 
 export type FichaCliente = CuentaCliente & {
   operaciones: number; // no canceladas
   abiertas: number; // ni canceladas ni entregadas
+  debe: { moneda: string; total: number }[]; // entregado sin pago (TKT-34)
   totales: { moneda: string; total: number }[];
   ultimoPedido: string | null;
 };
@@ -115,7 +128,7 @@ export function fichasDeClientes(cuentas: CuentaCliente[], ops: OpDeCliente[]): 
   const idPorEmail = new Map<string, string>();
   for (const c of cuentas) if (c.email) idPorEmail.set(c.email.toLowerCase(), c.id);
 
-  type Acc = { n: number; abiertas: number; totales: Map<string, number>; ultimo: string | null };
+  type Acc = { n: number; abiertas: number; totales: Map<string, number>; debe: Map<string, number>; ultimo: string | null };
   const porId = new Map<string, Acc>();
   for (const op of ops) {
     const id =
@@ -123,7 +136,7 @@ export function fichasDeClientes(cuentas: CuentaCliente[], ops: OpDeCliente[]): 
     if (!id) continue;
     let a = porId.get(id);
     if (!a) {
-      a = { n: 0, abiertas: 0, totales: new Map(), ultimo: null };
+      a = { n: 0, abiertas: 0, totales: new Map(), debe: new Map(), ultimo: null };
       porId.set(id, a);
     }
     // La última vez que pidió algo cuenta aunque después lo haya cancelado.
@@ -133,6 +146,7 @@ export function fichasDeClientes(cuentas: CuentaCliente[], ops: OpDeCliente[]): 
     if (!op.cerrada_at) a.abiertas += 1;
     const moneda = op.moneda || "USD";
     a.totales.set(moneda, (a.totales.get(moneda) ?? 0) + Number(op.monto || 0));
+    if (debeOp(op)) a.debe.set(moneda, (a.debe.get(moneda) ?? 0) + Number(op.monto || 0));
   }
 
   return cuentas
@@ -147,6 +161,7 @@ export function fichasDeClientes(cuentas: CuentaCliente[], ops: OpDeCliente[]): 
               .map(([moneda, total]) => ({ moneda, total }))
               .sort((x, y) => y.total - x.total)
           : [],
+        debe: a ? comoLista(a.debe) : [],
         ultimoPedido: a?.ultimo ?? null,
       };
     })
@@ -196,6 +211,8 @@ export type FichaPersona = {
   operaciones: number;
   abiertas: number;
   totales: { moneda: string; total: number }[];
+  // TKT-34: entregado sin pago.
+  debe: { moneda: string; total: number }[];
   ultimoPedido: string | null;
 };
 
@@ -208,6 +225,8 @@ export type FichaAgencia = {
   operaciones: number;
   abiertas: number;
   totales: { moneda: string; total: number }[];
+  // TKT-34: entregado sin pago.
+  debe: { moneda: string; total: number }[];
   ultimoPedido: string | null;
 };
 
@@ -258,17 +277,18 @@ export function agenciasDeClientes(input: {
       operaciones: f.operaciones,
       abiertas: f.abiertas,
       totales: f.totales,
+      debe: f.debe,
       ultimoPedido: f.ultimoPedido,
     };
   };
 
-  type Acc = { n: number; abiertas: number; totales: Map<string, number>; ultimo: string | null };
+  type Acc = { n: number; abiertas: number; totales: Map<string, number>; debe: Map<string, number>; ultimo: string | null };
   const porOrg = new Map<string, Acc>();
   for (const op of input.ops) {
     if (!op.organizacion_id) continue;
     let a = porOrg.get(op.organizacion_id);
     if (!a) {
-      a = { n: 0, abiertas: 0, totales: new Map(), ultimo: null };
+      a = { n: 0, abiertas: 0, totales: new Map(), debe: new Map(), ultimo: null };
       porOrg.set(op.organizacion_id, a);
     }
     if (!a.ultimo || op.created_at > a.ultimo) a.ultimo = op.created_at;
@@ -277,6 +297,7 @@ export function agenciasDeClientes(input: {
     if (!op.cerrada_at) a.abiertas += 1;
     const moneda = op.moneda || "USD";
     a.totales.set(moneda, (a.totales.get(moneda) ?? 0) + Number(op.monto || 0));
+    if (debeOp(op)) a.debe.set(moneda, (a.debe.get(moneda) ?? 0) + Number(op.monto || 0));
   }
 
   const enAlguna = new Set<string>();
@@ -306,6 +327,7 @@ export function agenciasDeClientes(input: {
               .map(([moneda, total]) => ({ moneda, total }))
               .sort((x, y) => y.total - x.total)
           : [],
+        debe: a ? comoLista(a.debe) : [],
         ultimoPedido: a?.ultimo ?? null,
       };
     })
