@@ -94,7 +94,8 @@ function toView(
     puedePedirCancelacion: clientePuedePedirCancelacion(o as any),
     canceladaPorCliente: o.cancelada_por === "cliente",
     // Las instrucciones de pago aparecen recién cuando le pedimos que pague.
-    textoPago: estado === "listo_para_pagar" ? textoPagoDe(textos, o.moneda) : null,
+    textoPago:
+      estado === "listo_para_pagar" || estado === "entregada_pago_pendiente" ? textoPagoDe(textos, o.moneda) : null,
     cotizacion: null,
     facturaId,
     seguible: true,

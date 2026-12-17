@@ -8,6 +8,7 @@ import {
   motivoBloqueo,
   NOMBRE_PASO,
   pasoSiguiente,
+  puedeEntregarSinPago,
   puedeDesmarcar,
   puedeMarcar,
   puedePedirPago,
@@ -144,6 +145,8 @@ export default function OperacionCard({
   const etapa = etapaDe(op);
   const siguiente = pasoSiguiente(op);
   const vencePago = venceElPago(op);
+  // TKT-34: se entregó sin cobrar; el cliente debe.
+  const debe = etapa === "entregada_con_deuda";
 
   const [open, setOpen] = useState(defaultOpen);
   const [editingNotas, setEditingNotas] = useState(false);
@@ -209,6 +212,7 @@ export default function OperacionCard({
           <span className="mt-0.5 block font-mono text-[10px] uppercase leading-snug tracking-wider text-muted">
             {/* En celular el chip "Nuevo" le comía el nombre del evento: va acá. */}
             {nuevo && <span className="font-bold text-[#D14D68] sm:hidden">● Nuevo · </span>}
+            {debe && <span className="font-bold text-[#B91C1C] sm:hidden">● Debe · </span>}
             {/* El code no se parte en el guion ("BX-" / "8H5U…"). */}
             <span className="whitespace-nowrap">{op.code}</span> · {SEMAFORO_LABEL[semaforo]}
             {op.fecha_evento ? ` · ${fechaCorta(op.fecha_evento)}` : ""}
@@ -231,6 +235,14 @@ export default function OperacionCard({
           // En desktop como chip; en celular va en la línea del código.
           <span className="hidden shrink-0 rounded-full bg-[#D14D68] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white sm:inline-block">
             Nuevo
+          </span>
+        )}
+        {debe && (
+          <span
+            className="hidden shrink-0 rounded-full bg-[#B91C1C] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white sm:inline-block"
+            title="Se entregó sin pago: el cliente debe"
+          >
+            Debe
           </span>
         )}
         {!nuevo && op.tipo !== "operacion" && (
@@ -626,6 +638,28 @@ export default function OperacionCard({
                   );
                 })}
               </ol>
+              {/* TKT-34: la excepción. El cliente no pagó y se le manda igual
+                  (cliente de confianza, stock propio que sobra). Queda
+                  debiendo hasta que se verifica el pago. */}
+              {puedeEntregarSinPago(op) && (
+                <div className="mt-2 flex justify-end">
+                  <ConfirmarBoton
+                    onConfirm={() =>
+                      onAction?.(op, { action: "entregar_sin_pago" }, "Entregada sin pago: el cliente queda debiendo")
+                    }
+                    disabled={busy}
+                    pregunta="El cliente no pagó. ¿Se la mandás igual?"
+                    si="Sí, entregar sin pago"
+                    className="rounded-lg border border-[#B91C1C]/50 px-3 py-1.5 text-xs font-semibold text-[#B91C1C] transition-colors hover:bg-[#B91C1C]/5 disabled:opacity-60"
+                    armadoClassName="flex flex-wrap items-center justify-end gap-2"
+                    preguntaClassName="text-xs font-semibold text-ink"
+                    siClassName="rounded-lg bg-[#B91C1C] px-3 py-1.5 text-xs font-semibold text-white"
+                    noClassName="rounded-lg border border-line px-3 py-1.5 text-xs font-medium text-[#4A4E5E]"
+                  >
+                    Entregada sin pago
+                  </ConfirmarBoton>
+                </div>
+              )}
               </>
             )}
 

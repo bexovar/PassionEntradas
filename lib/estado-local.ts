@@ -50,6 +50,8 @@ export function parcheOptimista(op: Operacion, action: StatusAction, ahora: stri
   // Confirmar también pide el pago (TKT-21: arrancan las 24 h).
   if (action.action === "confirmar") return { confirmada_at: ahora, pago_pedido_at: ahora };
   if (action.action === "pedir_pago") return { pago_pedido_at: ahora };
+  // TKT-34: entregada sin pago es la entrega, sin tocar el pago.
+  if (action.action === "entregar_sin_pago") return { cerrada_at: ahora, cerrada_por: null };
   // Cancelar, reabrir y el reembolso esperan al server: tienen confirmación.
   if (
     action.action === "cancelar" ||

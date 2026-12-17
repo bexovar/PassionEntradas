@@ -58,7 +58,8 @@ export function motivoNoEliminar(op: OpCorregible): string | null {
 export function motivoNoEditarImportes(op: OpCorregible): string | null {
   if (op.tipo !== "operacion") return "Solo se editan ventas cargadas desde el panel";
   if (op.status === "cancelada") return "Está cancelada: reabrila para editarla";
-  if (op.cerrada_at) return "Ya se entregó: no se puede editar";
+  // TKT-34: entregada sin pago se puede corregir mientras no esté paga.
+  if (op.cerrada_at && (op.pago_informado_at || op.pago_confirmado_at)) return "Ya se entregó: no se puede editar";
   if (op.pago_informado_at || op.pago_confirmado_at) return "Ya tiene un pago registrado: no se puede editar el precio";
   if (op.reembolso_at || op.reembolsado_at) return "Está en reembolso: no se puede editar";
   return null;
@@ -85,7 +86,7 @@ export function motivoProveedorPago(op: OpCorregible, final: Importes): string |
 export function codigoNoCorregir(op: OpCorregible, lineas: number, final: Importes): string | null {
   if (op.tipo !== "operacion") return "no_es_venta";
   if (op.status === "cancelada") return "cancelada";
-  if (op.cerrada_at) return "entregada";
+  if (op.cerrada_at && (op.pago_informado_at || op.pago_confirmado_at)) return "entregada";
   if (op.pago_informado_at || op.pago_confirmado_at) return "con_pago";
   if (op.reembolso_at || op.reembolsado_at) return "reembolso";
   if (lineas > 0) return "con_lineas";

@@ -57,6 +57,7 @@ export default async function ClientesPage() {
       status: o.status,
       created_at: o.created_at,
       cerrada_at: o.cerrada_at,
+      pago_confirmado_at: o.pago_confirmado_at,
     }));
     orgs = mockListOrganizaciones();
     miembros = mockListMiembros();
@@ -78,7 +79,7 @@ export default async function ClientesPage() {
         .limit(2000),
       admin
         .from("operaciones")
-        .select("cliente_id, cliente_email, organizacion_id, monto, moneda, status, created_at, cerrada_at")
+        .select("cliente_id, cliente_email, organizacion_id, monto, moneda, status, created_at, cerrada_at, pago_confirmado_at")
         .order("created_at", { ascending: false })
         .limit(5000),
       admin.from("organizaciones").select("id, nombre, tipo, cuit, fusionada_en").is("fusionada_en", null).limit(2000),
@@ -102,6 +103,7 @@ export default async function ClientesPage() {
       status: String(o.status ?? ""),
       created_at: String(o.created_at),
       cerrada_at: o.cerrada_at ?? null,
+      pago_confirmado_at: o.pago_confirmado_at ?? null,
     }));
     orgs = (os ?? []) as OrgDeCliente[];
     miembros = (ms ?? []) as MiembroDeCliente[];

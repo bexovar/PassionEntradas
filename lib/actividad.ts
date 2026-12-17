@@ -211,6 +211,7 @@ export const NOMBRE_HITO: Record<string, string> = {
   pago: "Pago recibido",
   proveedor: "Pago a proveedor",
   cerrar: "Entrada entregada",
+  entregar_sin_pago: "Entregada sin pago",
   informar: "Pago informado",
   reembolso: "Reembolso pendiente",
   reembolsado: "Reembolso hecho",

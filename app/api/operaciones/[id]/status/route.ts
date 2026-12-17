@@ -16,6 +16,7 @@ import { actorDe, actorDemo, NOMBRE_HITO, registrarActividad, type Actor } from 
 import {
   COLUMNA_HITO,
   motivoBloqueo,
+  motivoNoEntregarSinPago,
   puedePedirPago,
   puedePedirReembolso,
   type Hito,
@@ -30,14 +31,15 @@ import {
 //
 // Body: { action: "informar"|"pago"|"proveedor"|"entrada"|"cerrar", done: boolean }
 //     | { action: "reembolso"|"reembolsado", done: boolean }
-//     | { action: "confirmar"|"pedir_pago"|"cancelar"|"reabrir" }
+//     | { action: "confirmar"|"pedir_pago"|"cancelar"|"reabrir"|"entregar_sin_pago" }
 
 function parseAction(body: any): StatusAction | null {
   if (
     body?.action === "cancelar" ||
     body?.action === "reabrir" ||
     body?.action === "confirmar" ||
-    body?.action === "pedir_pago"
+    body?.action === "pedir_pago" ||
+    body?.action === "entregar_sin_pago"
   ) {
     return { action: body.action };
   }
@@ -173,6 +175,13 @@ export async function PATCH(
         patch.confirmada_at = new Date().toISOString();
         patch.confirmada_por = quien;
       }
+      break;
+    }
+    case "entregar_sin_pago": {
+      // TKT-34: la excepción. El cliente nunca la elige: la marca el admin.
+      const bloqueo = motivoNoEntregarSinPago(current as OpEtapa);
+      if (bloqueo) return rechazo(bloqueo);
+      patch = { cerrada_at: new Date().toISOString(), cerrada_por: quien };
       break;
     }
     case "confirmar": {
@@ -340,6 +349,8 @@ function describir(action: StatusAction, antes: Partial<Operacion>): string {
       return "cancelar la operación";
     case "reabrir":
       return "reabrir la operación cancelada";
+    case "entregar_sin_pago":
+      return "marcar «Entregada sin pago»";
     default: {
       const nombre = NOMBRE_HITO[action.action];
       if (action.action === "cerrar" && !action.done && operacionCompleta(antes as Operacion)) {
@@ -371,6 +382,9 @@ function actividadDe(
     case "reabrir":
       resumen = "Reabrió la operación cancelada";
       break;
+    case "entregar_sin_pago":
+      resumen = "Marcó «Entregada sin pago»: el cliente queda debiendo";
+      break;
     default: {
       const nombre = NOMBRE_HITO[action.action];
       resumen =
@@ -389,7 +403,8 @@ function actividadDe(
       action.action === "reabrir" ||
       action.action === "pedir_pago" ||
       action.action === "reembolso" ||
-      action.action === "reembolsado"
+      action.action === "reembolsado" ||
+      action.action === "entregar_sin_pago"
         ? `operacion.${action.action}`
         : "operacion.hito",
     entidad: "operacion",

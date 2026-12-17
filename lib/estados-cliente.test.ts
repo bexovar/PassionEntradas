@@ -6,6 +6,7 @@ import {
   clientePuedePedirCancelacion,
   estadoPublicoDe,
   pasosCliente,
+  ESTADO_PUBLICO_LABEL,
 } from "@/lib/operaciones";
 import { etapaDe, type Etapa, type OpEtapa } from "@/lib/etapas";
 import { avisoDeCambio } from "@/lib/notificaciones";
@@ -36,14 +37,18 @@ const op = (o: Partial<OpEtapa> = {}): OpEtapa => ({
 });
 
 describe("TKT-18: después de 'Ya pagué' la pantalla cambia", () => {
-  it("de 'Para pagar' a 'Pago recibido', y el paso del pago queda hecho", () => {
+  it("de 'Para pagar' a 'Verificando el pago' (TKT-34), hasta que lo verificamos", () => {
     const antes = op();
     const despues = op({ pago_informado_at: "2026-11-18T11:00:00Z" });
     expect(estadoPublicoDe(antes)).toBe("listo_para_pagar");
     expect(estadoPublicoDe(despues)).toBe("pago_informado");
     const pasos = pasosCliente(estadoPublicoDe(despues))!;
-    expect(pasos[1]).toMatchObject({ key: "pago", estado: "hecho" });
-    expect(pasos[2]).toMatchObject({ key: "entrega", estado: "actual" });
+    expect(pasos[1]).toMatchObject({ key: "pago", label: "Verificando el pago", estado: "actual" });
+    expect(pasos[2]).toMatchObject({ key: "entrega", estado: "pendiente" });
+    expect(ESTADO_PUBLICO_LABEL[estadoPublicoDe(despues)]).toBe("Verificando el pago");
+    const verificado = pasosCliente(estadoPublicoDe(op({ pago_confirmado_at: "x" })))!;
+    expect(verificado[1]).toMatchObject({ key: "pago", label: "Pagado", estado: "hecho" });
+    expect(verificado[2]).toMatchObject({ key: "entrega", estado: "actual" });
   });
 
   it("'Ya pagué' solo aparece cuando se le pidió el pago", () => {
@@ -152,6 +157,7 @@ describe("TKT-18: los estados visibles se corresponden con los del panel, sin lo
     pendiente_pago_proveedor: { pago_confirmado_at: "x" },
     esperando_envio_proveedor: { pago_confirmado_at: "x", pago_proveedor_at: "x" },
     listo_para_enviar: { pago_confirmado_at: "x", pago_proveedor_at: "x", entrada_recibida_at: "x" },
+    entregada_con_deuda: { pago_proveedor_at: "x", entrada_recibida_at: "x", cerrada_at: "x" },
     entregada: { pago_confirmado_at: "x", pago_proveedor_at: "x", entrada_recibida_at: "x", cerrada_at: "x" },
     reembolso_pendiente: { pago_confirmado_at: "x", reembolso_at: "x" },
     reembolsado: { pago_confirmado_at: "x", reembolso_at: "x", reembolsado_at: "x" },
@@ -173,6 +179,7 @@ describe("TKT-18: los estados visibles se corresponden con los del panel, sin lo
       pendiente_pago_proveedor: "pago_recibido",
       esperando_envio_proveedor: "pago_recibido",
       listo_para_enviar: "pago_recibido",
+      entregada_con_deuda: "entregada_pago_pendiente",
       entregada: "entregada",
       reembolso_pendiente: "reembolso",
       reembolsado: "reembolsado",

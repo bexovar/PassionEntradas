@@ -33,6 +33,7 @@ import { ETAPAS_PANEL, etapaDe, type EtapaPanel } from "@/lib/etapas";
 import { avisoSinConfirmar, importesPanel } from "@/lib/importes-panel";
 import type { Metrics } from "@/lib/metrics";
 import OperacionCard from "./OperacionCard";
+import DeudaClientes from "./DeudaClientes";
 import ConsultaCard from "./ConsultaCard";
 import { ToastViewport, useToast } from "./Toast";
 
@@ -623,6 +624,29 @@ export default function AdminDashboard({
           </dl>
         </section>
       )}
+
+      {/* TKT-34: quién debe. Las entregadas sin pago, el total y, por
+          cliente, lo que pagó y lo que debe. */}
+      <DeudaClientes
+        ops={ops}
+        activa={filter === "entregada_con_deuda"}
+        onVerDeuda={() => tocarTarjeta("entregada_con_deuda")}
+        onVerCliente={(c) => {
+          // Con cuenta (o email) se filtra por el cliente, como "Ver sus
+          // pedidos" de Clientes; las ventas a mano solo tienen el nombre.
+          if (c.cliente_id || c.cliente_email) {
+            setFiltro({
+              filtro: "todas",
+              cliente: { id: c.cliente_id ?? "", email: (c.cliente_email ?? "").toLowerCase(), nombre: c.nombre },
+            });
+            setQuery("");
+          } else {
+            setFiltro({ filtro: "todas" });
+            setQuery(c.nombre);
+          }
+          listaRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }}
+      />
 
       {/* Las ocho etapas de la operación (TKT-21), en orden: cada una es una
           acción del admin o una espera a un tercero. Tocar una filtra la

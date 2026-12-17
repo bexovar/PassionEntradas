@@ -294,6 +294,11 @@ export default function ClientesAgencias({
                             <b className="font-semibold text-body">{a.operaciones}</b>{" "}
                             {a.operaciones === 1 ? "pedido" : "pedidos"}
                             {total && <> · <span className="whitespace-nowrap">{total}</span></>}
+                            {a.debe.length > 0 && (
+                              <span className="mx-1 inline-block whitespace-nowrap rounded-full bg-red-100 px-2 py-px text-[11px] font-semibold text-red-800">
+                                Debe {totalesTexto(a.debe)}
+                              </span>
+                            )}
                             {a.abiertas > 0 && (
                               <span className="mx-1 inline-block whitespace-nowrap rounded-full bg-blue-100 px-2 py-px text-[11px] font-semibold text-blue-800">
                                 {a.abiertas} {a.abiertas === 1 ? "abierto" : "abiertos"}
@@ -471,6 +476,9 @@ function ListaPersonas({
                 {plural(p.operaciones, "pedido", "pedidos")}
                 {total && ` · ${total}`}
                 {p.abiertas > 0 && ` · ${p.abiertas} ${p.abiertas === 1 ? "abierto" : "abiertos"}`}
+                {p.debe.length > 0 && (
+                  <span className="font-semibold text-red-700"> · debe {totalesTexto(p.debe)}</span>
+                )}
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">

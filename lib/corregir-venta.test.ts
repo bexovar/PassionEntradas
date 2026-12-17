@@ -85,7 +85,7 @@ describe("motivoNoEditarImportes (TKT-32)", () => {
   });
   it("cancelada, entregada, con pago informado o verificado, o en reembolso: no", () => {
     expect(motivoNoEditarImportes(cancelada)).toMatch(/reabrila/);
-    expect(motivoNoEditarImportes({ ...activa, cerrada_at: "x" })).toMatch(/entregó/);
+    expect(motivoNoEditarImportes({ ...activa, cerrada_at: "x", pago_confirmado_at: "x" })).toMatch(/entregó/);
     expect(motivoNoEditarImportes({ ...activa, pago_informado_at: "x" })).toMatch(/pago/);
     expect(motivoNoEditarImportes({ ...activa, pago_confirmado_at: "x" })).toMatch(/pago/);
     expect(motivoNoEditarImportes({ ...activa, reembolso_at: "x" })).toMatch(/reembolso/);
