@@ -8,6 +8,8 @@ export const LANGS: Lang[] = ["en", "es"];
 const en = {
   // header / footer
   backHome: "← Home",
+  // Botón del staff para volver al panel (components/tienda/PanelLink).
+  panelStaff: "Dashboard",
   footSync: "Stock and prices synced from the source",
   waFloatMsg: "Hi! I'd like to ask about tickets.",
 
@@ -517,6 +519,7 @@ const en = {
 
 const es: typeof en = {
   backHome: "← Inicio",
+  panelStaff: "Panel",
   footSync: "Stock y precios sincronizados desde la fuente",
   waFloatMsg: "Hola! Quiero consultar por entradas.",
 

@@ -61,19 +61,20 @@ export default function AppHeader({ subtitle, email, nav = false }: Props) {
               {email}
             </span>
           )}
-          {/* Ver la tienda desde el panel: SIEMPRE presente. Abre en una
-              pestaña nueva (target=_blank) para no cerrar el panel, y como
-              carga completa trae el CSS de la tienda (no el Tailwind del
-              panel). */}
+          {/* Ver la tienda desde el panel: SIEMPRE presente. En la MISMA
+              pestaña: la tienda tiene un botón "Panel" para el staff
+              (components/tienda/PanelLink), así se va y se vuelve con un
+              click. Antes abría una pestaña nueva y, sin camino de vuelta, se
+              terminaba con varias pestañas y sin encontrar el panel. Quien
+              quiera las dos a la vez, Ctrl/Cmd+click. Carga completa (<a>, no
+              <Link>): trae el CSS de la tienda (no el Tailwind del panel). */}
           <a
             href="/entradas"
-            target="_blank"
-            rel="noopener noreferrer"
             className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-xl bg-cobalt px-3.5 text-xs font-semibold text-white transition-colors hover:bg-cobalt-deep md:h-9"
           >
-            Tienda ↗
+            Tienda
           </a>
-          {/* La home pública, también en pestaña nueva: de ahí se copia el
+          {/* La home pública, en pestaña nueva: de ahí se copia el
               link de solicitud para mandárselo a alguien. */}
           <a
             href="/"

@@ -20,6 +20,7 @@ import { useContextoWhatsApp } from "@/components/WhatsAppFlotante";
 import { mensajeWa } from "@/lib/whatsapp-flotante";
 import TicketMark from "@/components/TicketMark";
 import { deudaDelCliente } from "@/lib/deuda";
+import { PanelLink } from "@/components/tienda/PanelLink";
 
 export type PedidoView = {
   id: string;
@@ -136,7 +137,14 @@ function fmtDate(value: string | null, lang: Lang, withTime = false): string {
   return withTime ? fechaHora(value, LOCALE[lang]) : fechaDia(value, LOCALE[lang]);
 }
 
-export function MisPedidos({ pedidos }: { pedidos: PedidoView[] }) {
+export function MisPedidos({
+  pedidos,
+  panel = null,
+}: {
+  pedidos: PedidoView[];
+  // Solo staff: a dónde lleva el botón "Panel" (lib/ruteo.ts, panelDe).
+  panel?: string | null;
+}) {
   const [lang, setLang] = useLang();
   const t = TX[lang];
   const mp = t.misPedidos;
@@ -225,6 +233,7 @@ export function MisPedidos({ pedidos }: { pedidos: PedidoView[] }) {
             <TicketMark className="ticketmark" /> TICKET<em>MIRROR</em>
           </Link>
           <div className="mast-right">
+            <PanelLink href={panel} label={t.panelStaff} />
             <div className="lang" role="group" aria-label="Language / Idioma">
               {LANGS.map((l) => (
                 <button

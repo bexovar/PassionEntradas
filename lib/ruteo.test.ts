@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decidirRuteo, destinoTrasLogin, inicioDe, loginConRetorno, retornoSeguro, zonaDe } from "./ruteo";
+import { decidirRuteo, destinoTrasLogin, inicioDe, loginConRetorno, panelDe, retornoSeguro, zonaDe } from "./ruteo";
 
 // Estos tests son los permisos del sitio. En el modo demo la autenticación se
 // saltea entera, así que es el único lugar donde esto se puede verificar.
@@ -135,6 +135,24 @@ describe("inicioDe", () => {
     expect(inicioDe("moderador")).toBe("/moderador");
     expect(inicioDe("cliente")).toBe("/entradas");
     expect(inicioDe(null)).toBe("/entradas");
+  });
+});
+
+describe("panelDe (botón Panel en la tienda)", () => {
+  it("el staff vuelve a su panel", () => {
+    expect(panelDe("administrador")).toBe("/admin");
+    expect(panelDe("moderador")).toBe("/moderador");
+  });
+
+  it("el cliente y la sesión sin rol no ven el botón", () => {
+    expect(panelDe("cliente")).toBeNull();
+    expect(panelDe(null)).toBeNull();
+  });
+
+  it("el destino es una página a la que ese rol puede entrar", () => {
+    for (const rol of ["administrador", "moderador"] as const) {
+      expect(ir(panelDe(rol)!, rol)).toEqual({ accion: "seguir" });
+    }
   });
 });
 

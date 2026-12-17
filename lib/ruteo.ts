@@ -31,6 +31,15 @@ export function inicioDe(rol: Rol | null): string {
   return rol === "administrador" ? "/admin" : rol === "moderador" ? "/moderador" : "/entradas";
 }
 
+/**
+ * El botón "Panel" del header de la tienda: a dónde vuelve el staff (su
+ * inicio del panel). null para el cliente y la sesión sin rol, que no ven el
+ * botón. El staff abría la tienda desde el panel y no tenía cómo volver.
+ */
+export function panelDe(rol: Rol | null): string | null {
+  return rol === "administrador" || rol === "moderador" ? inicioDe(rol) : null;
+}
+
 // Páginas de /admin que también abre un moderador.
 const RUTAS_MODERADOR = new Set(["/admin/cuenta", "/admin/clientes"]);
 

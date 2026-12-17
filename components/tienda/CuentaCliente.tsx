@@ -13,6 +13,7 @@ import { avisarActividad } from "@/lib/actividad-cliente";
 import { LANGS, TX, type Lang } from "@/lib/tienda-i18n";
 import { waLink } from "@/lib/tickets";
 import TicketMark from "@/components/TicketMark";
+import { PanelLink } from "@/components/tienda/PanelLink";
 
 export type PerfilInicial = {
   nombre: string;
@@ -43,7 +44,16 @@ function LangToggle({ lang, onChange }: { lang: Lang; onChange: (l: Lang) => voi
 
 type Estado = "idle" | "saving" | "ok";
 
-export function CuentaCliente({ mock, perfil }: { mock: boolean; perfil: PerfilInicial }) {
+export function CuentaCliente({
+  mock,
+  perfil,
+  panel = null,
+}: {
+  mock: boolean;
+  perfil: PerfilInicial;
+  // Solo staff: a dónde lleva el botón "Panel" (lib/ruteo.ts, panelDe).
+  panel?: string | null;
+}) {
   const router = useRouter();
 
   // Idioma: arranca del que guardó la cuenta (si hay); si no, del dispositivo.
@@ -170,9 +180,12 @@ export function CuentaCliente({ mock, perfil }: { mock: boolean; perfil: PerfilI
           <Link className="wm" href="/entradas">
             <TicketMark className="ticketmark" /> TICKET<em>MIRROR</em>
           </Link>
-          <Link className="back" href="/entradas">
-            {lp.cuentaVolver}
-          </Link>
+          <div className="mast-right">
+            <PanelLink href={panel} label={TX[lang].panelStaff} />
+            <Link className="back" href="/entradas">
+              {lp.cuentaVolver}
+            </Link>
+          </div>
         </div>
       </header>
 

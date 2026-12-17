@@ -22,6 +22,7 @@ import { MAPA_H, MAPA_W, proyectar, WORLD_PATH } from "@/lib/mapa-mundo";
 import { LANGS, TX, type Lang } from "@/lib/tienda-i18n";
 import { desempacarCatalogo, type CatalogoCompacto } from "@/lib/catalogo-compacto";
 import TicketMark from "@/components/TicketMark";
+import { PanelLink } from "@/components/tienda/PanelLink";
 
 function useLang() {
   const [lang, setLang] = useState<Lang>("es");
@@ -78,7 +79,14 @@ function clampVb(x: number, y: number, w: number): ViewBox {
   };
 }
 
-export function MapaEventos({ catalogo }: { catalogo: CatalogoCompacto }) {
+export function MapaEventos({
+  catalogo,
+  panel = null,
+}: {
+  catalogo: CatalogoCompacto;
+  // Solo staff: a dónde lleva el botón "Panel" (lib/ruteo.ts, panelDe).
+  panel?: string | null;
+}) {
   // Viaja empaquetado (lib/catalogo-compacto.ts): mucho más liviano.
   const rows = useMemo(() => desempacarCatalogo<Ticket>(catalogo), [catalogo]);
   const [lang, setLang] = useLang();
@@ -213,6 +221,7 @@ export function MapaEventos({ catalogo }: { catalogo: CatalogoCompacto }) {
             <TicketMark className="ticketmark" /> TICKET<em>MIRROR</em>
           </Link>
           <div className="mast-right">
+            <PanelLink href={panel} label={t.panelStaff} />
             <LangToggle lang={lang} onChange={setLang} />
             <Link className="back" href="/entradas">
               {t.backHome}

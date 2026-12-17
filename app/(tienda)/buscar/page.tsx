@@ -5,13 +5,14 @@ import { normalizarPrecios } from "@/lib/tickets";
 import { empacarCatalogo } from "@/lib/catalogo-compacto";
 import { StorefrontCatalog } from "@/components/tienda/Storefront";
 import { requireAccesoTienda } from "@/lib/tienda-guard";
+import { panelDe } from "@/lib/ruteo";
 
 // Catálogo de la tienda: zona logueada. Igual que /entradas, el acceso se
 // reafirma en el servidor (staff o cliente aprobado), así que es dinámica.
 export const dynamic = "force-dynamic";
 
 export default async function BuscarPage() {
-  await requireAccesoTienda();
+  const rol = await requireAccesoTienda();
 
   let rows: Awaited<ReturnType<typeof fetchTickets>> = [];
   let cfg: Awaited<ReturnType<typeof fetchConfigTienda>> = {
@@ -33,7 +34,9 @@ export default async function BuscarPage() {
     // useSearchParams exige Suspense en páginas estáticas.
     <Suspense fallback={<div className="splash">Loading the listings…</div>}>
       {/* Todo a USD antes de renderizar: la tienda no vuelve a convertir. */}
-      <StorefrontCatalog catalogo={empacarCatalogo(normalizarPrecios(rows, cfg))} grupos={await gruposP} />
+      <StorefrontCatalog catalogo={empacarCatalogo(normalizarPrecios(rows, cfg))} grupos={await gruposP}
+        panel={panelDe(rol)}
+      />
     </Suspense>
   );
 }
