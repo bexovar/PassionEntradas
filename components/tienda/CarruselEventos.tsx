@@ -10,6 +10,10 @@
 // deslogueado y en la tienda no podría ver nada, así que la curiosidad
 // desemboca en el formulario. Con sesión, la tarjeta lleva a la tienda
 // filtrada por su categoría.
+//
+// También va en la home de la tienda (/entradas), entre el buscador y los más
+// buscados. Ahí ya está adentro: sin la tarjeta de cierre ("pedí tu acceso" /
+// "ir a las entradas"), que no tiene sentido.
 
 import { useEffect, useRef, useState } from "react";
 import { TX, type Lang } from "@/lib/tienda-i18n";
@@ -20,17 +24,20 @@ export function CarruselEventos({
   lang,
   logueado,
   onSolicitar,
+  cierre = true,
 }: {
   tarjetas: TarjetaCarrusel[];
   lang: Lang;
   logueado: boolean;
   onSolicitar: () => void;
+  // La tarjeta final que invita a entrar. En la tienda no va.
+  cierre?: boolean;
 }) {
   const lp = TX[lang].lp;
   const pista = useRef<HTMLUListElement>(null);
   const [activa, setActiva] = useState(0);
   const [bordes, setBordes] = useState({ inicio: true, fin: false });
-  const total = tarjetas.length + 1; // + la tarjeta de cierre
+  const total = tarjetas.length + (cierre ? 1 : 0); // + la tarjeta de cierre
 
   // Qué tarjeta está al frente (para los puntitos) y si se puede seguir
   // avanzando para cada lado (para apagar las flechas).
@@ -123,6 +130,7 @@ export function CarruselEventos({
             </li>
           );
         })}
+        {cierre && (
         <li className="lp-cc lp-cc--cierre">
           <p>{lp.carruselCierre}</p>
           {logueado ? (
@@ -135,6 +143,7 @@ export function CarruselEventos({
             </button>
           )}
         </li>
+        )}
       </ul>
 
       <div className="lp-carrusel-puntos" aria-hidden>

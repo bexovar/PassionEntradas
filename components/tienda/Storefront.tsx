@@ -6,6 +6,8 @@
 // Bilingüe EN/ES (default español): los textos viven en lib/tienda-i18n.ts y
 // el toggle del header se recuerda en localStorage.
 
+import { CarruselEventos } from "@/components/tienda/CarruselEventos";
+import type { TarjetaCarrusel } from "@/lib/carrusel";
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { compararAZ } from "@/lib/orden";
 import { plano } from "@/lib/combo";
@@ -701,7 +703,7 @@ function RankList({ eventos, lang }: { eventos: EventoHome[]; lang: Lang }) {
 // Orden (TKT-14): buscador y categorías arriba, destacados en el medio,
 // próximos abajo. "Cómo funciona" y "Por qué TicketMirror" no van acá: son
 // para el que está decidiendo si registrarse, y viven en la home pública.
-export function StorefrontHome({ resumen }: { resumen: ResumenHome }) {
+export function StorefrontHome({ resumen, carrusel = [] }: { resumen: ResumenHome; carrusel?: TarjetaCarrusel[] }) {
   const router = useRouter();
   const [lang, setLang] = useLang();
   const [q, setQ] = useState("");
@@ -773,6 +775,10 @@ export function StorefrontHome({ resumen }: { resumen: ResumenHome }) {
           </div>
         </div>
       </header>
+
+      {/* El carrusel de la home (TKT-27), también acá: entre el buscador y
+          los más buscados. Cada tarjeta lleva a su categoría. */}
+      <CarruselEventos tarjetas={carrusel} lang={lang} logueado cierre={false} onSolicitar={() => {}} />
 
       {destacados.length > 0 && (
         <section className="block">
