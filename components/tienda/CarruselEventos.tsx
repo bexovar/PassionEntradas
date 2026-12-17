@@ -30,7 +30,8 @@ export function CarruselEventos({
   lang: Lang;
   logueado: boolean;
   onSolicitar: () => void;
-  // La tarjeta final que invita a entrar. En la tienda no va.
+  // La tarjeta final que invita a entrar, y el "Lo que vendemos" sobre el
+  // título. En la tienda no van.
   cierre?: boolean;
 }) {
   const lp = TX[lang].lp;
@@ -91,7 +92,7 @@ export function CarruselEventos({
     <section className="block lp-carrusel" aria-roledescription="carousel" aria-label={lp.carruselH2}>
       <div className="section-h lp-carrusel-h">
         <div>
-          <span className="sh-eyebrow">{lp.carruselEyebrow}</span>
+          {cierre && <span className="sh-eyebrow">{lp.carruselEyebrow}</span>}
           <h2>{lp.carruselH2}</h2>
         </div>
         <div className="lp-carrusel-flechas">
