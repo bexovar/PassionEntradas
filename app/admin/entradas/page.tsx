@@ -1,3 +1,4 @@
+import { conStockPropio } from "@/lib/stock-panel";
 import { redirect } from "next/navigation";
 import { createAdminSupabase, createServerSupabase } from "@/lib/supabase/server";
 import { getRol } from "@/lib/auth";
@@ -137,11 +138,3 @@ export default async function AdminEntradasPage() {
 }
 
 type StockPropio = { stock: number; vendidas: number; sin_cubrir: number };
-
-// El stock de la fila se pisa con el de stock_propio: es el que se leyó en la
-// misma sentencia que las vendidas. Una entrada que se publicó entre las dos
-// consultas todavía no tiene dato: no tiene ventas.
-function conStockPropio(t: TicketFull, s: StockPropio | undefined): TicketFull {
-  if (!s) return { ...t, vendidas: 0, sin_cubrir: 0 };
-  return { ...t, stock: s.stock, vendidas: s.vendidas, sin_cubrir: s.sin_cubrir };
-}
