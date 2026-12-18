@@ -19,6 +19,8 @@ describe("TKT-19: el mismo corte en las tres capas", () => {
   it("API: el UPDATE ya no exige que la entrada no esté recibida", () => {
     const api = fuente("../app/api/mis-pedidos/[id]/cancelar/route.ts");
     const update = api.slice(api.indexOf(".update({ status: \"cancelada\""), api.indexOf(".select(\"id\")", api.indexOf(".update({ status: \"cancelada\"")));
+    expect(api).toMatch(/\.select\("[^"]*pago_informado_at/);
+    expect(update).toContain('.is("pago_informado_at", null)');
     expect(update).toMatch(/\.is\("pago_confirmado_at", null\)/);
     expect(update).toMatch(/\.is\("cerrada_at", null\)/);
     expect(update).not.toMatch(/entrada_recibida_at/);
@@ -26,8 +28,8 @@ describe("TKT-19: el mismo corte en las tres capas", () => {
     expect(api).toMatch(/if \(!clientePuedeCancelar\(op/);
   });
 
-  it("base (0054): el trigger corta por pago o cierre, no por entrada recibida", () => {
-    const sql = fuente("../supabase/migrations/0054_cancelar_hasta_pago_procesado.sql");
+  it("base (0056): el trigger corta por pago o cierre, no por entrada recibida", () => {
+    const sql = fuente("../supabase/migrations/0056_maquina_de_estados.sql");
     const i = sql.indexOf("new.cancelada_por = 'cliente'");
     expect(i).toBeGreaterThan(-1);
     const regla = sql.slice(i, sql.indexOf("end if;", i));
