@@ -123,7 +123,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
 
   const { data: op } = await admin
     .from("operaciones")
-    .select("id, code, evento, sector, cantidad, monto, moneda, tipo, status, confirmada_at, entrada_recibida_at, pago_confirmado_at, cerrada_at, vendedor_alias")
+    .select("id, code, evento, sector, cantidad, monto, moneda, tipo, status, confirmada_at, entrada_recibida_at, pago_informado_at, pago_confirmado_at, cerrada_at, vendedor_alias")
     .eq("id", params.id)
     .eq("cliente_id", user.id)
     .maybeSingle();
@@ -141,6 +141,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
     .eq("id", params.id)
     .eq("cliente_id", user.id)
     .neq("status", "cancelada")
+    .is("pago_informado_at", null)
     .is("pago_confirmado_at", null)
     .is("cerrada_at", null)
     .select("id")
