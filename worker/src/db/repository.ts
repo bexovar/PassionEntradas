@@ -73,15 +73,15 @@ export class TicketRepository {
 
   /**
    * Marca no disponibles los ids NO vistos en este ciclo: scraped_at anterior a
-   * runStartedAtIso y todavía disponible=true. (Todas las filas del ciclo se
+   * runStartedAtIso y todavía vigente=true. (Todas las filas del ciclo se
    * upsertean con scraped_at = runStartedAtIso.)
    */
   async markAbsentBefore(runStartedAtIso: string): Promise<number> {
     const { data, error } = await this.db
       .from(TABLE)
-      .update({ disponible: false, stock: 0 })
+      .update({ vigente: false, disponible: false, stock: 0 })
       .lt("scraped_at", runStartedAtIso)
-      .eq("disponible", true)
+      .eq("vigente", true)
       .eq("source", "portal") // nunca tocar las entradas cargadas a mano por admin
       .select("id");
     if (error) throw new Error(`markAbsentBefore: ${error.message}`);
@@ -166,6 +166,7 @@ export class TicketRepository {
         .from(TABLE)
         .select("id", { count: "exact", head: true })
         .eq("source", "portal")
+        .eq("vigente", true)
         .like("id", `${eventId}::%`)
         .not("id", "like", "%::REQ");
       if ((count ?? 0) > 0) superados.push(`${eventId}::REQ`);
@@ -213,6 +214,7 @@ function toDbRow(t: TicketRow): Record<string, unknown> {
     precio_final: t.precio_final,
     moneda_final: t.moneda_final,
     stock: t.stock,
+    vigente: true,
     disponible: t.disponible,
     url_origen: t.url_origen,
     estado: t.estado,
