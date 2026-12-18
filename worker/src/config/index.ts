@@ -49,7 +49,10 @@ export const ConfigSchema = z
     // Pricing
     PRICE_MARKUP: z.coerce.number().min(0).default(0.2),
     CONVERT_TO_ARS: envBool.default(false),
-    EUR_ARS_RATE: z.coerce.number().positive().optional(),
+    EUR_ARS_RATE: z.preprocess(
+      (v) => typeof v === "string" && !v.trim() ? undefined : v,
+      z.coerce.number().positive().optional(),
+    ),
     ARS_ROUND_TO: z.coerce.number().positive().default(100),
 
     // Scheduling / robustez. Default alto (5 min) porque cada ciclo hace
