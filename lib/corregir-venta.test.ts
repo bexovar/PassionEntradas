@@ -171,7 +171,7 @@ describe("parseImportesBody (API)", () => {
   it("rechaza valores inválidos", () => {
     expect(parseImportesBody({ monto: 0 }).ok).toBe(false);
     expect(parseImportesBody({ monto: "abc" }).ok).toBe(false);
-    expect(parseImportesBody({ fee: -1 }).ok).toBe(false);
+    expect(parseImportesBody({ fee: "abc" }).ok).toBe(false);
     expect(parseImportesBody({ cantidad: 0 }).ok).toBe(false);
     expect(parseImportesBody({ cantidad: 2.5 }).ok).toBe(false);
     expect(parseImportesBody({ moneda: "EUR" }).ok).toBe(false);
@@ -329,5 +329,27 @@ describe("corregir y eliminar en la base demo (espejo de la migración 0061)", (
     expect(mockApplyAction(op.id, { action: "proveedor", done: false })).toMatchObject({ ok: true });
     mockApplyAction(op.id, { action: "cancelar" });
     expect(mockEliminarVenta(op.id, actividadEliminacion(op.id, o() as never, null))).toEqual({ ok: true });
+  });
+});
+
+describe("corregir una venta con pérdida (TKT-37)", () => {
+  it("el form acepta comisión negativa mientras la venta sea > 0", () => {
+    expect(importesDeForm({ cantidad: "2", costo: "320000", comision: "-30000", moneda: "ARS" })).toEqual({
+      ok: true,
+      importes: { cantidad: 2, monto: 580_000, fee: -60_000, moneda: "ARS" },
+    });
+    expect(importesDeForm({ cantidad: "1", costo: "100", comision: "-100", moneda: "ARS" }).ok).toBe(false);
+  });
+  it("precarga el form de una venta con pérdida", () => {
+    expect(formDeImportes({ monto: 580_000, fee: -60_000, cantidad: 2, moneda: "ARS" })).toEqual({
+      cantidad: "2",
+      costo: "320000",
+      comision: "-30000",
+      moneda: "ARS",
+    });
+  });
+  it("la API y la regla de la base aceptan fee negativo", () => {
+    expect(parseImportesBody({ fee: -30000 })).toEqual({ ok: true, patch: { fee: -30000 } });
+    expect(codigoNoCorregir(activa, 0, { cantidad: 1, monto: 290_000, fee: -30_000, moneda: "ARS" })).toBeNull();
   });
 });

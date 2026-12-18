@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { formatMonto, type Moneda, type Operacion } from "@/lib/operaciones";
 import { parseTitle } from "@/lib/tickets";
-import { parsePrecio, totalPrecio } from "@/lib/precios";
+import { gananciaDeVenta, parsePrecio, totalPrecio, ventaDeGanancia } from "@/lib/precios";
 
 type Props = {
   onCreated: (op: Operacion) => void;
@@ -163,19 +163,23 @@ const empty = {
   costo: "",
   moneda: "USD",
   fee: "",
+  // Precio de venta por entrada (TKT-37). Ganancia y venta se derivan una de
+  // la otra: siempre venta = costo + ganancia.
+  venta: "",
   fecha_evento: "",
   notas: "",
 };
 
 // Costo y comisión se cargan POR ENTRADA (como vienen del catálogo); la
 // operación guarda el total: (costo + comisión) × cantidad, y la comisión
-// total. Null si la cantidad no es un entero de 1 a 100.
+// total. Null si la cantidad no es un entero de 1 a 100. La comisión puede
+// ser negativa (TKT-37): vender por debajo del costo para recuperar algo.
 function precioDeOperacion(form: typeof empty) {
   const cantidad = Number(form.cantidad);
   if (!Number.isInteger(cantidad) || cantidad < 1 || cantidad > 100) {
     return { ok: false as const, error: "La cantidad tiene que ser de 1 a 100 entradas" };
   }
-  const unit = parsePrecio(form.costo, form.fee);
+  const unit = parsePrecio(form.costo, form.fee, "", { permitirPerdida: true });
   if (!unit.ok) return unit;
   return {
     ok: true as const,
@@ -208,6 +212,33 @@ export default function NewOperacionForm({ onCreated, onError, prefill }: Props)
     setForm((f) => ({ ...f, [key]: value }));
   }
 
+  // Cuál de los dos manda cuando cambia el costo: el último que se escribió.
+  // Con la venta (lo habitual: "la vendemos a 290.000") la ganancia se
+  // recalcula; con la ganancia, se recalcula la venta.
+  const [ancla, setAncla] = useState<"venta" | "fee">("venta");
+
+  const aTexto = (n: number | null) => (n == null ? "" : String(n));
+
+  function setCosto(costo: string) {
+    setForm((f) =>
+      ancla === "venta" && f.venta !== ""
+        ? { ...f, costo, fee: aTexto(gananciaDeVenta(costo, f.venta)) }
+        : f.fee !== ""
+          ? { ...f, costo, venta: aTexto(ventaDeGanancia(costo, f.fee)) }
+          : { ...f, costo }
+    );
+  }
+
+  function setVenta(venta: string) {
+    setAncla("venta");
+    setForm((f) => ({ ...f, venta, fee: aTexto(gananciaDeVenta(f.costo, venta)) }));
+  }
+
+  function setGanancia(fee: string) {
+    setAncla("fee");
+    setForm((f) => ({ ...f, fee, venta: aTexto(ventaDeGanancia(f.costo, fee)) }));
+  }
+
   // ¿La persona tocó algo? Lo que precarga "Crear operación" desde el catálogo
   // no cuenta: si la página se recarga, la URL lo vuelve a precargar igual.
   const [tocado, setTocado] = useState(false);
@@ -217,6 +248,7 @@ export default function NewOperacionForm({ onCreated, onError, prefill }: Props)
     setTicketId(null);
     setVinculo(null);
     setClienteId(null);
+    setAncla("venta");
     setTocado(false);
   }
 
@@ -281,10 +313,13 @@ export default function NewOperacionForm({ onCreated, onError, prefill }: Props)
       fecha_evento: t.fecha ? t.fecha.slice(0, 10) : f.fecha_evento,
       moneda: t.moneda_venta,
       costo: costo != null ? String(costo) : f.costo,
-      // Solo si da positiva: una entrada sin costo cargado no tiene comisión
-      // conocida, y poner 0 sería afirmar que no ganamos nada.
-      fee: comision != null && comision > 0 ? String(comision) : f.fee,
+      // Una entrada sin costo cargado no tiene ganancia conocida: queda lo que
+      // había. Negativa vale (TKT-37): stock que se liquida por debajo del
+      // costo; antes quedaba vacía y había que hacer la resta a mano.
+      fee: comision != null ? String(comision) : f.fee,
+      venta: comision != null && precio != null ? String(precio) : f.venta,
     }));
+    setAncla("venta");
   }
 
   // Editar el texto a mano rompe el vínculo (el nombre ya no es el del
@@ -388,6 +423,7 @@ export default function NewOperacionForm({ onCreated, onError, prefill }: Props)
       setForm(empty);
       setTicketId(null);
       setClienteId(null);
+      setAncla("venta");
       setTocado(false);
     } catch {
       onError("Error de red al crear la operación");
@@ -414,6 +450,10 @@ export default function NewOperacionForm({ onCreated, onError, prefill }: Props)
       ticketId !== null);
   const labelCls =
     "mb-1 block text-xs font-medium uppercase tracking-wide text-[#6A6E7E]";
+  const precio = precioDeOperacion(form);
+  const moneda = form.moneda as Moneda;
+  // Con pérdida (TKT-37) la ganancia se marca en rojo, sin pedir confirmación.
+  const perdida = Number(form.fee) < 0;
 
   return (
     <form
@@ -564,8 +604,8 @@ export default function NewOperacionForm({ onCreated, onError, prefill }: Props)
 
           {/* Cada campo en su celda, ninguno compartiendo ancho con otro: el
               select de moneda metido al lado del importe se encimaba con la
-              comisión y dejaba el costo en 26px. En celular, de a dos. */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              comisión y dejaba el costo en 26px. */}
+          <div className="grid grid-cols-2 gap-3">
             <div>
               <label htmlFor="moneda" className={labelCls}>
                 Moneda
@@ -597,7 +637,14 @@ export default function NewOperacionForm({ onCreated, onError, prefill }: Props)
                 onChange={(e) => set("cantidad", e.target.value)}
               />
             </div>
-            <div>
+          </div>
+
+          {/* Los tres casilleros por entrada (TKT-37): costo + ganancia =
+              precio de venta. Se escribe la venta o la ganancia y el otro se
+              calcula solo. La ganancia puede ser negativa: vender por debajo
+              del costo para recuperar algo. En celular, uno debajo del otro. */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="flex flex-col justify-between">
               <label htmlFor="monto" className={labelCls}>
                 Costo por entrada
               </label>
@@ -609,48 +656,76 @@ export default function NewOperacionForm({ onCreated, onError, prefill }: Props)
                 inputMode="decimal"
                 className={`${inputCls} font-mono`}
                 value={form.costo}
-                onChange={(e) => set("costo", e.target.value)}
+                onChange={(e) => setCosto(e.target.value)}
                 placeholder="0"
               />
             </div>
-            <div>
+            <div className="flex flex-col justify-between">
               <label htmlFor="fee" className={labelCls}>
-                Comisión por entrada
+                {perdida ? "Pérdida por entrada" : "Ganancia por entrada"}
               </label>
               <input
                 id="fee"
+                type="number"
+                step="0.01"
+                inputMode="decimal"
+                className={`${inputCls} font-mono ${perdida ? "text-estado-cancelada" : ""}`}
+                value={form.fee}
+                onChange={(e) => setGanancia(e.target.value)}
+                placeholder="0"
+              />
+            </div>
+            <div className="flex flex-col justify-between">
+              <label htmlFor="venta" className={labelCls}>
+                Precio de venta
+              </label>
+              <input
+                id="venta"
                 type="number"
                 min={0}
                 step="0.01"
                 inputMode="decimal"
                 className={`${inputCls} font-mono`}
-                value={form.fee}
-                onChange={(e) => set("fee", e.target.value)}
+                value={form.venta}
+                onChange={(e) => setVenta(e.target.value)}
                 placeholder="0"
               />
             </div>
-            {/* Lo que se le cobra al cliente. Se muestra armado para no tener
-                que sumarlo de cabeza: es el total que va a la factura. */}
-            <div className="col-span-2 flex items-center justify-between gap-3 rounded-xl bg-canvas px-3 py-2 sm:col-span-4">
+          </div>
+
+          {/* Lo que se le cobra al cliente y lo que nos queda, armado para no
+              tener que sumarlo de cabeza: el total es el que va a la factura. */}
+          <div className="space-y-1 rounded-xl bg-canvas px-3 py-2">
+            <div className="flex items-center justify-between gap-3">
               <span className={`${labelCls} mb-0`}>Total al cliente</span>
               <span className="text-right font-display text-sm font-bold tabular-nums">
-                {(() => {
-                  const r = precioDeOperacion(form);
-                  if (!r.ok) return "—";
-                  const moneda = form.moneda as Moneda;
-                  return (
-                    <>
-                      {r.cantidad > 1 && (
-                        <span className="mr-1.5 font-body text-xs font-normal text-muted">
-                          {r.cantidad} × {formatMonto(r.unitario, moneda)} =
-                        </span>
-                      )}
-                      {formatMonto(r.total, moneda)}
-                    </>
-                  );
-                })()}
+                {!precio.ok ? (
+                  "—"
+                ) : (
+                  <>
+                    {precio.cantidad > 1 && (
+                      <span className="mr-1.5 font-body text-xs font-normal text-muted">
+                        {precio.cantidad} × {formatMonto(precio.unitario, moneda)} =
+                      </span>
+                    )}
+                    {formatMonto(precio.total, moneda)}
+                  </>
+                )}
               </span>
             </div>
+            {precio.ok && precio.comision !== 0 && (
+              <div className="flex items-center justify-between gap-3">
+                <span className={`${labelCls} mb-0`}>{perdida ? "Pérdida" : "Ganancia"}</span>
+                <span
+                  className={`text-right text-sm font-semibold tabular-nums ${
+                    perdida ? "text-estado-cancelada" : "text-body"
+                  }`}
+                >
+                  {perdida ? "−" : ""}
+                  {formatMonto(Math.abs(precio.comision), moneda)}
+                </span>
+              </div>
+            )}
           </div>
 
           <div>

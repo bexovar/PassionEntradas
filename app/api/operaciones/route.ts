@@ -97,7 +97,10 @@ export async function POST(request: Request) {
       { status: 400 }
     );
   }
-  if (!Number.isFinite(fee) || fee < 0) {
+  // La comisión puede ser negativa (TKT-37): una venta por debajo del costo
+  // para recuperar algo. Lo que no puede es superar el total: el costo
+  // (monto − fee, lo que se le paga al proveedor) quedaría negativo.
+  if (!Number.isFinite(fee) || fee > monto) {
     return NextResponse.json({ error: "Comisión inválida" }, { status: 400 });
   }
   if (!Number.isInteger(cantidad) || cantidad < 1 || cantidad > 100) {
@@ -121,7 +124,7 @@ export async function POST(request: Request) {
     entidad_id: id,
     codigo: code,
     resumen:
-      `Creó la operación «${evento}»${cantidad > 1 ? ` ×${cantidad}` : ""} por ${montoTxt(monto, moneda)} + comisión ${montoTxt(fee, moneda)}` +
+      `Creó la operación «${evento}»${cantidad > 1 ? ` ×${cantidad}` : ""} por ${montoTxt(monto, moneda)}${fee < 0 ? ` con pérdida de ${montoTxt(-fee, moneda)}` : ` + comisión ${montoTxt(fee, moneda)}`}` +
       ` · comprador ${comprador_alias}, vendedor ${vendedor_alias}` +
       (cliente?.email ? ` · cuenta de ${cliente.email}` : ""),
     detalle: {

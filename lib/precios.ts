@@ -30,10 +30,16 @@ export function totalPrecio(costo: number, comision: number): number {
 // Valida y normaliza el par costo/comisión venga de donde venga (input de
 // texto, JSON de la API). El sufijo `donde` va al final del mensaje de error
 // para poder decir "(sector 2)" sin duplicar los textos.
+//
+// `permitirPerdida` (TKT-37): una operación se puede vender por debajo del
+// costo para recuperar algo (compradas a 320.000, vendidas a 290.000). La
+// comisión queda negativa y Métricas la resta. Solo las operaciones lo
+// permiten; el stock y las cotizaciones siguen exigiendo comisión ≥ 0.
 export function parsePrecio(
   costoRaw: unknown,
   comisionRaw: unknown,
-  donde = ""
+  donde = "",
+  { permitirPerdida = false }: { permitirPerdida?: boolean } = {}
 ): PrecioValido | PrecioInvalido {
   const costo = Number(costoRaw);
   const comision = Number(comisionRaw);
@@ -46,7 +52,7 @@ export function parsePrecio(
   if (!Number.isFinite(c) || c < 0) {
     return { ok: false, error: `El precio de costo no puede ser negativo${donde}` };
   }
-  if (!Number.isFinite(k) || k < 0) {
+  if (!Number.isFinite(k) || (k < 0 && !permitirPerdida)) {
     return { ok: false, error: `La comisión no puede ser negativa${donde}` };
   }
   const total = totalPrecio(c, k);
@@ -55,8 +61,31 @@ export function parsePrecio(
   if (total <= 0) {
     return {
       ok: false,
-      error: `Cargá el precio de costo o la comisión: el total tiene que ser mayor a 0${donde}`,
+      error: permitirPerdida
+        ? `El precio de venta tiene que ser mayor a 0${donde}`
+        : `Cargá el precio de costo o la comisión: el total tiene que ser mayor a 0${donde}`,
     };
   }
   return { ok: true, costo: c, comision: k, total };
+}
+
+/**
+ * Ganancia = venta − costo, a centavos. Para los formularios que cargan el
+ * precio de venta y derivan la ganancia (TKT-37). Null si falta alguno.
+ */
+export function gananciaDeVenta(costoRaw: string, ventaRaw: string): number | null {
+  if (ventaRaw.trim() === "") return null;
+  const costo = costoRaw.trim() === "" ? 0 : Number(costoRaw);
+  const venta = Number(ventaRaw);
+  if (!Number.isFinite(costo) || !Number.isFinite(venta)) return null;
+  return totalPrecio(venta, -costo);
+}
+
+/** Venta = costo + ganancia. Null si falta la ganancia. */
+export function ventaDeGanancia(costoRaw: string, gananciaRaw: string): number | null {
+  if (gananciaRaw.trim() === "") return null;
+  const costo = costoRaw.trim() === "" ? 0 : Number(costoRaw);
+  const ganancia = Number(gananciaRaw);
+  if (!Number.isFinite(costo) || !Number.isFinite(ganancia)) return null;
+  return totalPrecio(costo, ganancia);
 }
