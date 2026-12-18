@@ -59,6 +59,7 @@ export function precioVenta(t: TicketRef, tasa: number | Tasas): number | null {
 // null cuando no hay dato de costo cargado.
 export function costoVenta(t: TicketRef, tasa: number | Tasas): number | null {
   const crudo = t.source === "portal" ? t.precio_origen : t.precio_costo;
+  if (crudo === 0) return 0; // Cortesía o canje con costo conocido.
   return aVenta(crudo ?? null, t, tasa);
 }
 
