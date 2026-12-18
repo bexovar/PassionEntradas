@@ -35,6 +35,7 @@ import type { EventoHome, ResumenHome } from "@/lib/resumen-home";
 import { desempacarCatalogo, type CatalogoCompacto } from "@/lib/catalogo-compacto";
 import { useContextoWhatsApp } from "@/components/WhatsAppFlotante";
 import { badgeEvento } from "@/lib/badge-stock";
+import { fotosDe, itemsIncluye } from "@/lib/detalle-sector";
 import TicketMark from "@/components/TicketMark";
 import { PanelLink } from "@/components/tienda/PanelLink";
 
@@ -119,11 +120,14 @@ function PlanoLightbox({
   t,
   onClose,
   capa = null,
+  ayuda,
 }: {
   src: string;
   alt: string;
   t: (typeof TX)[Lang];
   onClose: () => void;
+  // Otro texto de ayuda (las fotos de la vista de un sector, TKT-38).
+  ayuda?: string;
   // Zona marcada en el mapa de la tarjeta (sigue marcada acá).
   capa?: ImageData | null;
 }) {
@@ -166,7 +170,7 @@ function PlanoLightbox({
       onClick={cerrarSiEsElFondo}
     >
       <div className="plano-bar">
-        <span className="plano-ayuda">{t.plano.ayuda}</span>
+        <span className="plano-ayuda">{ayuda ?? t.plano.ayuda}</span>
         <span className="plano-acciones">
           <button
             type="button"
@@ -270,10 +274,13 @@ function LadderRow({
   lang,
   foco = false,
   onFoco,
+  onPlano,
 }: {
   u: Ticket;
   ev: EventoAgrupado;
   lang: Lang;
+  // Abre el visor del plano del evento (solo si el evento tiene plano).
+  onPlano?: () => void;
   // La zona de este sector está marcada en el mapa.
   foco?: boolean;
   // Solo si el mapa tiene el color de la zona (ver useFocoMapa).
@@ -297,6 +304,15 @@ function LadderRow({
   // Precio unitario redondeado, igual que el que se muestra (fmtPrice usa
   // round): lo guardado debe coincidir con lo que vio el cliente, no truncar.
   const unit = bookable && hasPrice ? Math.round(Number(u.precio_final)) : 0;
+  // TKT-38: qué incluye y fotos de la vista (solo propias). Plegado: la fila
+  // queda compacta y el cliente lo abre si le interesa.
+  const items = itemsIncluye(u.incluye);
+  const incluye = items.length > 0 ? items.join(" · ") : null;
+  const fotos = fotosDe(u);
+  const conDetalle = !!incluye || fotos.length > 0;
+  const [abierto, setAbierto] = useState(false);
+  const [fotoZoom, setFotoZoom] = useState<number | null>(null);
+  const detalleId = `detalle-${u.id}`;
 
   function agregar() {
     cart.add({
@@ -316,7 +332,7 @@ function LadderRow({
   }
 
   return (
-    <li className={`seat ${bookable ? "" : "seat--req"}`}>
+    <li className={`seat ${bookable ? "" : "seat--req"} ${abierto ? "seat--abierto" : ""}`}>
       <span className="seat-name">
         {sector}
         {zona && onFoco ? (
@@ -353,6 +369,26 @@ function LadderRow({
               {zona.texto}
             </span>
           )
+        )}
+        {conDetalle && (
+          // Una línea: el comienzo de lo que incluye y el botón que despliega
+          // el resto (texto completo y fotos).
+          <span className="seat-sub">
+            {incluye && !abierto && <span className="seat-incluye">{incluye}</span>}
+            <button
+              type="button"
+              className="seat-mas"
+              onClick={() => setAbierto((a) => !a)}
+              aria-expanded={abierto}
+              aria-controls={detalleId}
+            >
+              {incluye ? `ⓘ ${t.detalle.incluye}` : `▣ ${t.detalle.fotos(fotos.length)}`}
+              {incluye && fotos.length > 0 && ` · ${t.detalle.fotos(fotos.length)}`}
+              <span className="seat-mas-flecha" aria-hidden>
+                {abierto ? "▴" : "▾"}
+              </span>
+            </button>
+          </span>
         )}
       </span>
       <span className="seat-price">{precio ?? <span className="consult">{t.consultar}</span>}</span>
@@ -411,6 +447,83 @@ function LadderRow({
         <button type="button" className="seat-act done" onClick={() => cart.remove(u.id)} data-sin-wa>
           {t.agregado}
         </button>
+      )}
+      {conDetalle && abierto && (
+        // Como una tribuna en F1 Experiences: lo que incluye (viñetas) y el
+        // botón al plano de un lado, la foto de portada grande del otro (en
+        // celular, uno abajo del otro). Las demás fotos, miniaturas debajo.
+        <div
+          className={`seat-detalle ${fotos.length > 0 && (incluye || onPlano) ? "seat-detalle--con-foto" : ""}`}
+          id={detalleId}
+        >
+          {(incluye || onPlano) && (
+            <div className="seat-detalle-info">
+              {incluye && (
+                <>
+                  <p className="seat-detalle-k">{t.detalle.incluye}</p>
+                  {items.length > 1 ? (
+                    <ul className="seat-detalle-lista">
+                      {items.map((it, k) => (
+                        <li key={k}>{it}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="seat-detalle-txt">{items[0]}</p>
+                  )}
+                </>
+              )}
+              {onPlano && (
+                <button type="button" className="seat-plano" onClick={onPlano}>
+                  <span aria-hidden>⌖</span> {t.detalle.verPlano}
+                </button>
+              )}
+            </div>
+          )}
+          {fotos.length > 0 && (
+            <div className="seat-detalle-fotos">
+              <p className="seat-detalle-k">{t.detalle.vista}</p>
+              <button
+                type="button"
+                className="seat-foto seat-foto--portada"
+                onClick={() => setFotoZoom(0)}
+                aria-label={t.detalle.verFoto(1)}
+                title={t.detalle.verFoto(1)}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={fotos[0]} alt="" loading="lazy" decoding="async" />
+                <span className="seat-foto-lupa" aria-hidden>
+                  ⤢
+                </span>
+              </button>
+              {fotos.length > 1 && (
+                <div className="seat-fotos">
+                  {fotos.slice(1).map((src, k) => (
+                    <button
+                      key={src}
+                      type="button"
+                      className="seat-foto"
+                      onClick={() => setFotoZoom(k + 1)}
+                      aria-label={t.detalle.verFoto(k + 2)}
+                      title={t.detalle.verFoto(k + 2)}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={src} alt="" loading="lazy" decoding="async" />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {fotoZoom !== null && fotos[fotoZoom] && (
+        <PlanoLightbox
+          src={fotos[fotoZoom]}
+          alt={`${t.detalle.vista}: ${sector}`}
+          t={t}
+          ayuda={t.detalle.ayudaFoto}
+          onClose={() => setFotoZoom(null)}
+        />
       )}
     </li>
   );
@@ -609,6 +722,7 @@ function TicketCardBase({
                   onFoco={
                     focoMapa.puede(u.zona_color) ? () => tocarZona((u.zona_color ?? "").trim()) : undefined
                   }
+                  onPlano={ev.imagen ? () => setPlano(true) : undefined}
                 />
               ))}
             </ul>

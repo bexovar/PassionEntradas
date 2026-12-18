@@ -29,6 +29,27 @@ describe("catálogo compacto", () => {
     expect(desempacarCatalogo(empacarCatalogo(rows))).toEqual(rows);
   });
 
+  it("listas de textos (fotos de un sector, TKT-38): ida y vuelta", () => {
+    const rows = [
+      { id: "a", fotos: ["https://x/1.png", "https://x/2.png"] },
+      { id: "b", fotos: null },
+      { id: "c", fotos: [] as string[] },
+      { id: "d" },
+      { id: "e", fotos: ["https://x/1.png", "https://x/2.png"] },
+    ];
+    const cat = JSON.parse(JSON.stringify(empacarCatalogo(rows)));
+    expect(cat.a).toEqual(["fotos"]);
+    expect(desempacarCatalogo(cat)).toEqual(rows);
+  });
+
+  it("sin listas no agrega la marca (el formato de antes no cambia)", () => {
+    expect("a" in empacarCatalogo([{ id: "a", v: 1 }])).toBe(false);
+  });
+
+  it("un campo que mezcla listas con textos sueltos no se empaca", () => {
+    expect(() => empacarCatalogo([{ f: ["x"] }, { f: "x" }])).toThrow(/mezcla/);
+  });
+
   it("vacío", () => {
     expect(desempacarCatalogo(empacarCatalogo([]))).toEqual([]);
   });

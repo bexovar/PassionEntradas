@@ -427,6 +427,67 @@
 .seat-act.sending { opacity: .7; }
 .seat-act.done, .seat-act.done:hover { background: var(--ok); border-color: var(--ok); color: #fff; }
 .seat-act.err, .seat-act.err:hover { background: transparent; border-color: var(--flare); color: var(--flare); }
+/* TKT-38: qué incluye y fotos de la vista de un sector propio. Plegado en una
+   línea bajo el nombre; abierto, un recuadro a lo ancho de la fila. */
+.seat-sub {
+  display: flex; align-items: center; gap: 8px; margin-top: 3px; min-width: 0;
+  font-size: 12px; font-weight: 400;
+}
+.seat-incluye {
+  color: var(--mute); min-width: 0; flex: 0 1 auto;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.seat-mas {
+  flex: none; display: inline-flex; align-items: center; gap: 4px;
+  padding: 1px 8px; border: 1px solid var(--hair); border-radius: 999px;
+  background: transparent; color: var(--cobalt); cursor: pointer; white-space: nowrap;
+  font: inherit; font-size: 11px; font-weight: 600; transition: .12s;
+}
+.seat-mas:hover { border-color: var(--cobalt); }
+.seat-mas[aria-expanded="true"] { background: var(--cobalt); border-color: var(--cobalt); color: #fff; }
+.seat-mas-flecha { font-size: 9px; }
+.seat-detalle {
+  grid-column: 1 / -1; display: grid; gap: 12px; margin-top: 2px; padding: 12px 14px;
+  background: #fff; border: 1px solid #d8d4c6; border-radius: 10px;
+}
+.seat-detalle-k {
+  margin: 0 0 4px; font-family: var(--font-mono), monospace; font-size: 10px; font-weight: 700;
+  letter-spacing: .08em; text-transform: uppercase; color: var(--mute);
+}
+.seat-detalle-txt { margin: 0; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+/* Con texto y fotos: el texto a la izquierda, la portada a la derecha. */
+.seat-detalle--con-foto { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); align-items: start; gap: 18px; }
+.seat-detalle-info { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
+.seat-detalle-lista { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.seat-detalle-lista li {
+  position: relative; padding-left: 16px; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere;
+}
+.seat-detalle-lista li::before {
+  content: ""; position: absolute; left: 2px; top: .5em; width: 6px; height: 6px;
+  border-radius: 50%; background: var(--cobalt);
+}
+.seat-plano {
+  margin-top: 14px; display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px;
+  border: 1px solid var(--ink); border-radius: 999px; background: transparent; color: var(--ink);
+  cursor: pointer; font-family: var(--font-mono), monospace; font-size: 11px; font-weight: 700;
+  letter-spacing: .05em; text-transform: uppercase; transition: .12s;
+}
+.seat-plano:hover { background: var(--ink); color: var(--field); }
+.seat-detalle-fotos { min-width: 0; display: grid; gap: 8px; }
+.seat-detalle-fotos .seat-detalle-k { margin-bottom: -4px; }
+.seat-fotos { display: flex; flex-wrap: wrap; gap: 8px; }
+.seat-foto {
+  position: relative; padding: 0; border: 1px solid var(--hair); border-radius: 8px; overflow: hidden;
+  background: var(--paper); cursor: zoom-in; width: 96px; aspect-ratio: 4 / 3; transition: .12s;
+}
+.seat-foto--portada { width: 100%; aspect-ratio: 16 / 10; }
+.seat-foto:hover { border-color: var(--cobalt); }
+.seat-foto img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.seat-foto-lupa {
+  position: absolute; right: 8px; bottom: 8px; display: grid; place-items: center;
+  width: 28px; height: 28px; border-radius: 50%; background: rgba(22, 21, 15, .72); color: #fff;
+  font-size: 14px; pointer-events: none;
+}
 /* Stepper de cantidad en la fila (entrada ya en el carrito). */
 .seat-qty { display: inline-flex; align-items: stretch; border: 1px solid var(--ink); }
 .seat-qty button {
@@ -664,6 +725,15 @@
   .seat-price { grid-column: 2; grid-row: 1; min-width: 0; }
   .seat-stat { grid-column: 1; grid-row: 2; min-width: 0; }
   .seat-act { grid-column: 2; grid-row: 2; justify-self: end; }
+  .seat-detalle { grid-column: 1 / -1; grid-row: 3; padding: 10px 12px; }
+  /* el comienzo de "qué incluye" en su propia línea: al lado del chip solo
+     entraban dos palabras */
+  .seat-sub { flex-wrap: wrap; row-gap: 6px; }
+  .seat-incluye { flex-basis: 100%; }
+  .seat-detalle--con-foto { grid-template-columns: 1fr; gap: 14px; }
+  .seat-fotos { flex-wrap: nowrap; overflow-x: auto; }
+  .seat-foto { flex: none; width: 96px; }
+  .seat-foto--portada { width: 100%; }
 
   .match { font-size: clamp(20px, 6vw, 28px); }
   .foot { flex-direction: column; gap: 6px; }

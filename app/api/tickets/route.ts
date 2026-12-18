@@ -6,6 +6,7 @@ import { createServerSupabase, createAdminSupabase } from "@/lib/supabase/server
 import { getRol } from "@/lib/auth";
 import { isMock, mockCreateManual } from "@/lib/mock-db";
 import { parsePrecio } from "@/lib/precios";
+import { parseDetalleSector } from "@/lib/detalle-sector";
 import { ERROR_MONEDA, formatFecha, parseMoneda } from "@/lib/operaciones";
 import { actorDe, actorDemo, registrarActividad, type Actor } from "@/lib/actividad";
 
@@ -23,9 +24,12 @@ type SectorInput = {
   stock: number;
   moneda: string;
   costo: number | null;
+  // TKT-38: qué incluye y fotos de la vista (opcionales).
+  incluye: string | null;
+  fotos: string[];
 };
 
-function parseSectores(t: any): SectorInput[] | { error: string } {
+function parseSectores(t: any, demo: boolean): SectorInput[] | { error: string } {
   // Formato nuevo (lista) o viejo (campos planos = un sector).
   const crudos: any[] = Array.isArray(t.sectores)
     ? t.sectores
@@ -37,6 +41,8 @@ function parseSectores(t: any): SectorInput[] | { error: string } {
           comision: t.comision,
           moneda: t.moneda,
           stock: t.stock,
+          incluye: t.incluye,
+          fotos: t.fotos,
         },
       ];
 
@@ -80,7 +86,9 @@ function parseSectores(t: any): SectorInput[] | { error: string } {
     if (!Number.isFinite(stock) || stock < 1) {
       return { error: `El stock debe ser al menos 1${n}` };
     }
-    sectores.push({ categoria, precio, stock, moneda, costo });
+    const detalle = parseDetalleSector(crudos[i]?.incluye, crudos[i]?.fotos, demo, n);
+    if (!detalle.ok) return { error: detalle.error };
+    sectores.push({ categoria, precio, stock, moneda, costo, incluye: detalle.incluye, fotos: detalle.fotos });
   }
   return sectores;
 }
@@ -159,7 +167,7 @@ export async function POST(request: Request) {
   // partido salen del mismo lado).
   const proveedor = String(t?.proveedor ?? "").trim().slice(0, 160) || null;
 
-  const sectores = parseSectores(t);
+  const sectores = parseSectores(t, isMock());
   if ("error" in sectores) {
     return NextResponse.json({ error: sectores.error }, { status: 400 });
   }
@@ -195,6 +203,8 @@ export async function POST(request: Request) {
     url_origen: null,
     source: "manual",
     imagen_url,
+    incluye: s.incluye,
+    fotos: s.fotos,
     scraped_at: scrapedAt,
   }));
 
@@ -239,6 +249,8 @@ export async function POST(request: Request) {
         precio: r.precio_final,
         costo: r.precio_costo,
         stock: r.stock,
+        incluye: r.incluye,
+        fotos: r.fotos.length,
       })),
     },
     origen: "panel",

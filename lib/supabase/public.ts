@@ -86,7 +86,7 @@ async function leerCatalogoPaginado(hoy: string): Promise<FilaCatalogo[]> {
     const { data, error } = await supabase
       .from("tickets")
       .select(
-        "id,evento,competicion,fecha,ciudad,categoria,precio_final,moneda_final,stock,estado,source,disponible,imagen_url,zona_color"
+        "id,evento,competicion,fecha,ciudad,categoria,precio_final,moneda_final,stock,estado,source,disponible,imagen_url,zona_color,incluye,fotos"
       )
       // Eventos vigentes (sin fecha o de hoy en adelante, día argentino).
       .or(`fecha.is.null,fecha.gte.${hoy}`)

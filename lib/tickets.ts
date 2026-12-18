@@ -31,6 +31,12 @@ export type Ticket = {
   // con las zonas pintadas: esto le dice al agente cuál mirar. Lo escribe el
   // worker; puede venir como color (#E4572E, "red") o como nombre de zona.
   zona_color?: string | null;
+  // Solo propias (TKT-38): qué incluye este sector y fotos de cómo se ve desde
+  // ahí (URLs del bucket `mapas`, hasta 3). La tienda los muestra plegados
+  // dentro del sector. En el catálogo, `fotos` llega null si no hay ninguna
+  // (leerlas con fotosDe, lib/detalle-sector).
+  incluye?: string | null;
+  fotos?: string[] | null;
   // Moneda del precio CRUDO. El portal es siempre EUR; una propia, la que
   // eligió el admin al cargarla.
   moneda_final?: string | null;

@@ -13,6 +13,7 @@ import {
 } from "@/lib/mock-db";
 import { errorBorrarConPedidos, errorTotalMenorAVendidas } from "@/lib/stock";
 import { parsePrecio } from "@/lib/precios";
+import { parseDetalleSector } from "@/lib/detalle-sector";
 import { actorDe, actorDemo, registrarActividad, type Actor, type NuevaActividad } from "@/lib/actividad";
 
 // PATCH  /api/tickets/[id] — edita una entrada MANUAL (precio, stock, etc.)
@@ -128,6 +129,13 @@ export async function PATCH(
     return NextResponse.json({ error: "El mapa tiene que subirse desde el panel" }, { status: 400 });
   }
 
+  // TKT-38: qué incluye y fotos de la vista de ESTE sector. Sin las claves =
+  // no se tocan (una pestaña con el panel anterior no las manda y no tiene
+  // que borrar lo cargado). Van en la misma transacción que el resto.
+  const tocaDetalle = t.incluye !== undefined || t.fotos !== undefined;
+  const detalle = tocaDetalle ? parseDetalleSector(t.incluye, t.fotos, isMock()) : null;
+  if (detalle && !detalle.ok) return NextResponse.json({ error: detalle.error }, { status: 400 });
+
   const id = decodeURIComponent(params.id);
   const patch = {
     evento,
@@ -142,6 +150,7 @@ export async function PATCH(
     ...(costo != null ? { precio_costo: costo } : {}),
     moneda_origen: moneda,
     moneda_final: moneda,
+    ...(detalle?.ok ? { incluye: detalle.incluye, fotos: detalle.fotos } : {}),
     // stock y disponible no van acá: los mueve el ajuste por total (abajo).
   };
 
@@ -212,6 +221,7 @@ export async function PATCH(
     vendidas: ajuste.vendidas,
     cubiertas: ajuste.cubiertas,
     sin_cubrir: ajuste.sin_cubrir,
+    ...(detalle?.ok ? { incluye: detalle.incluye, fotos: detalle.fotos } : {}),
   };
 
   // El mapa es del evento: se aplica a todos sus sectores propios.
@@ -339,6 +349,8 @@ type Previa = {
   stock?: number | null;
   imagen_url?: string | null;
   proveedor?: string | null;
+  incluye?: string | null;
+  fotos?: string[] | null;
 };
 
 type Nuevo = {
@@ -361,6 +373,9 @@ type Nuevo = {
   // que todavía les falta.
   cubiertas: Cubierta[];
   sin_cubrir: number;
+  // TKT-38. Ausentes = no vinieron en el body: no se tocaron.
+  incluye?: string | null;
+  fotos?: string[];
 };
 
 type Cubierta = { op: string; code: string | null; cantidad: number };
@@ -500,6 +515,17 @@ function actividadEdicion(
   if (nuevo.cubiertas.length > 0) {
     cambios.cubiertas = { antes: null, despues: nuevo.cubiertas };
     partes.push(textoCubiertas(nuevo.cubiertas));
+  }
+  if (nuevo.incluye !== undefined && (antes.incluye ?? null) !== nuevo.incluye) {
+    cambios.incluye = { antes: antes.incluye ?? null, despues: nuevo.incluye };
+    partes.push(!antes.incluye ? "detalle nuevo" : !nuevo.incluye ? "detalle quitado" : "detalle cambiado");
+  }
+  if (nuevo.fotos !== undefined) {
+    const previas = antes.fotos ?? [];
+    if (previas.join("\n") !== nuevo.fotos.join("\n")) {
+      cambios.fotos = { antes: previas.length, despues: nuevo.fotos.length };
+      partes.push(`fotos ${previas.length} → ${nuevo.fotos.length}`);
+    }
   }
   if (mapa.toca && (antes.imagen_url ?? null) !== (mapa.url ?? null)) {
     cambios.mapa = { antes: urlMapa(antes.imagen_url), despues: urlMapa(mapa.url) };

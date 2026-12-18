@@ -198,6 +198,15 @@ const en = {
     alejar: "Zoom out",
     ayuda: "Tap the map to zoom, drag to move",
   },
+  // TKT-38: detail of an own sector, folded inside the row.
+  detalle: {
+    incluye: "What's included",
+    fotos: (n: number) => (n === 1 ? "1 photo" : `${n} photos`),
+    vista: "The view from here",
+    verFoto: (n: number) => `Open photo ${n}`,
+    ayudaFoto: "Tap the photo to zoom, drag to move",
+    verPlano: "See it on the map",
+  },
   mapa: {
     nav: "Events map",
     eyebrow: "Worldwide",
@@ -689,6 +698,14 @@ const es: typeof en = {
     acercar: "Acercar",
     alejar: "Alejar",
     ayuda: "Tocá el mapa para acercar, arrastrá para moverte",
+  },
+  detalle: {
+    incluye: "Qué incluye",
+    fotos: (n: number) => (n === 1 ? "1 foto" : `${n} fotos`),
+    vista: "Cómo se ve desde acá",
+    verFoto: (n: number) => `Ver la foto ${n}`,
+    ayudaFoto: "Tocá la foto para acercar, arrastrá para moverte",
+    verPlano: "Ver en el plano",
   },
   mapa: {
     nav: "Mapa de eventos",

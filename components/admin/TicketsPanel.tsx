@@ -6,6 +6,7 @@ import Link from "next/link";
 import { eventoPasado, type SyncRun, type TicketFull } from "@/lib/tickets";
 import { ToastViewport, useToast } from "./Toast";
 import { parsePrecio } from "@/lib/precios";
+import { MAX_FOTOS, MAX_INCLUYE } from "@/lib/detalle-sector";
 import { formatMonto, type Moneda } from "@/lib/operaciones";
 import { disponiblesDesdeTotal, planDeAjuste, stockTotal } from "@/lib/stock";
 import Combo from "./Combo";
@@ -79,6 +80,10 @@ type SectorForm = {
   // Lo que le sumamos encima.
   comision: string;
   stock: string;
+  // TKT-38: qué incluye este sector y fotos de cómo se ve desde ahí (URLs ya
+  // subidas). Opcionales; la tienda los muestra plegados en el sector.
+  incluye: string;
+  fotos: string[];
 };
 // Un dato de la entrada con su etiqueta. Antes la tarjeta juntaba todo en una
 // línea sin etiquetas ("Platea Alta · US$ 150 · Stock 2") y con la tarjeta
@@ -125,6 +130,8 @@ const sectorVacio = (): SectorForm => ({
   costo: "",
   comision: "",
   stock: "1",
+  incluye: "",
+  fotos: [],
 });
 const MAX_SECTORES = 20;
 // Una entrada recién publicada no tiene ventas (TKT-33: Editar carga el total
@@ -175,6 +182,8 @@ export default function TicketsPanel({
   // Mapa del estadio (opcional). `undefined` al editar = no se tocó.
   const [mapa, setMapa] = useState<string | null | undefined>(undefined);
   const [subiendoMapa, setSubiendoMapa] = useState(false);
+  // Sector al que se le está subiendo una foto (TKT-38), o null.
+  const [subiendoFoto, setSubiendoFoto] = useState<number | null>(null);
   const [sectores, setSectores] = useState<SectorForm[]>([sectorVacio()]);
   // Edición de una entrada existente: el mismo form pasa a modo "Guardar
   // cambios" (una entrada = un sector; el id y el link no cambian).
@@ -187,7 +196,10 @@ export default function TicketsPanel({
     mapa !== undefined ||
     (Object.keys(empty) as (keyof typeof empty)[]).some((k) => form[k] !== empty[k]) ||
     sectores.length !== 1 ||
-    (Object.keys(vacio) as (keyof SectorForm)[]).some((k) => sectores[0]?.[k] !== vacio[k]);
+    (Object.keys(vacio) as (keyof SectorForm)[]).some((k) =>
+      // Las fotos son una lista: comparar la referencia daría siempre "cambió".
+      k === "fotos" ? (sectores[0]?.fotos.length ?? 0) > 0 : sectores[0]?.[k] !== vacio[k]
+    );
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
@@ -237,8 +249,12 @@ export default function TicketsPanel({
     setForm((f) => ({ ...f, [key]: value }));
   }
 
-  function setSector(i: number, key: keyof SectorForm, value: string) {
+  function setSector(i: number, key: Exclude<keyof SectorForm, "fotos">, value: string) {
     setSectores((prev) => prev.map((s, j) => (j === i ? { ...s, [key]: value } : s)));
+  }
+
+  function setFotos(i: number, cambiar: (fotos: string[]) => string[]) {
+    setSectores((prev) => prev.map((s, j) => (j === i ? { ...s, fotos: cambiar(s.fotos) } : s)));
   }
 
   // Cargar una entrada existente en el form para editarla.
@@ -267,6 +283,8 @@ export default function TicketsPanel({
         // cambian, así que este número sigue valiendo aunque mientras se edita
         // se confirme un pedido: lo disponible lo recalcula el server.
         stock: String(stockTotal(t.stock, t.vendidas)),
+        incluye: t.incluye ?? "",
+        fotos: t.fotos ?? [],
       },
     ]);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -301,6 +319,36 @@ export default function TicketsPanel({
       push("error", "Error de red al subir el mapa");
     } finally {
       setSubiendoMapa(false);
+    }
+  }
+
+  // Foto de la vista de un sector (TKT-38): se sube apenas se elige, igual que
+  // el mapa, y el form manda solo las URLs.
+  async function subirFoto(i: number, file: File | undefined) {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      push("error", "La imagen pesa más de 5 MB");
+      return;
+    }
+    setSubiendoFoto(i);
+    try {
+      const fd = new FormData();
+      fd.append("archivo", file);
+      fd.append("uso", "foto");
+      const res = await fetch("/api/tickets/mapa", { method: "POST", body: fd });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        push("error", data.error ?? "No se pudo subir la foto");
+        return;
+      }
+      // La misma foto dos veces no suma (el server también la descarta).
+      setFotos(i, (fotos) =>
+        fotos.length < MAX_FOTOS && !fotos.includes(data.url) ? [...fotos, data.url] : fotos
+      );
+    } catch {
+      push("error", "Error de red al subir la foto");
+    } finally {
+      setSubiendoFoto(null);
     }
   }
 
@@ -380,6 +428,8 @@ export default function TicketsPanel({
               moneda: s.moneda,
               // El total, no lo disponible (ver empezarEdicion).
               stock_total: s.stock,
+              incluye: s.incluye,
+              fotos: s.fotos,
               // undefined no viaja en el JSON: el mapa no se toca.
               ...(mapa !== undefined ? { imagen_url: mapa } : {}),
             },
@@ -840,6 +890,86 @@ export default function TicketsPanel({
                         })()}
                       </span>
                     </div>
+                  </div>
+
+                  {/* TKT-38: qué incluye y cómo se ve desde este sector. En la
+                      tienda va plegado dentro del sector: el cliente lo abre
+                      si le interesa. El plano sigue siendo uno por evento. */}
+                  <div>
+                    <label className={labelCls} htmlFor={`incluye-${i}`}>
+                      Qué incluye (opcional)
+                    </label>
+                    <textarea
+                      id={`incluye-${i}`}
+                      rows={4}
+                      maxLength={MAX_INCLUYE}
+                      // Crece con el texto (Chrome/Edge); en el resto, 4 filas.
+                      className={`${inputCls} resize-none [field-sizing:content] min-h-[6rem]`}
+                      value={s.incluye}
+                      onChange={(e) => setSector(i, "incluye", e.target.value)}
+                      placeholder={"Tribuna techada, asiento con respaldo\nVista a la largada y a la S do Senna\nPantalla gigante enfrente"}
+                    />
+                    <p className="mt-1 flex justify-between gap-2 text-[11px] text-muted">
+                      <span>Una línea por ítem; se ven como viñetas</span>
+                      <span className="tabular-nums">
+                        {s.incluye.length}/{MAX_INCLUYE}
+                      </span>
+                    </p>
+                  </div>
+                  <div>
+                    <span className={labelCls}>Fotos de la vista (hasta {MAX_FOTOS})</span>
+                    <div className="flex flex-wrap gap-2">
+                      {s.fotos.map((url, k) => (
+                        <div key={url} className="relative">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={url}
+                            alt={`Foto ${k + 1} de la vista`}
+                            className={`h-16 w-24 rounded-lg border object-cover ${
+                              k === 0 ? "border-brand ring-1 ring-brand" : "border-line"
+                            }`}
+                          />
+                          {k === 0 && (
+                            // La primera es la que la tienda muestra grande.
+                            <span className="absolute bottom-1 left-1 rounded bg-brand px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
+                              Portada
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setFotos(i, (fotos) => fotos.filter((f) => f !== url))}
+                            aria-label={`Quitar la foto ${k + 1}`}
+                            title="Quitar"
+                            className="absolute right-1 top-1 grid h-5 w-5 place-items-center rounded-full bg-white text-[10px] shadow"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ))}
+                      {s.fotos.length < MAX_FOTOS && (
+                        <label
+                          className={`grid h-16 w-24 place-items-center rounded-lg border border-dashed border-line bg-white px-1 text-center text-[11px] leading-tight text-muted ${
+                            subiendoFoto === null ? "cursor-pointer hover:border-brand" : "opacity-60"
+                          }`}
+                        >
+                          {subiendoFoto === i ? "Subiendo…" : "+ Sumar foto"}
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            className="sr-only"
+                            disabled={subiendoFoto !== null}
+                            onChange={(e) => {
+                              void subirFoto(i, e.target.files?.[0]);
+                              e.target.value = "";
+                            }}
+                          />
+                        </label>
+                      )}
+                    </div>
+                    <p className="mt-1 text-[11px] text-muted">
+                      Cómo se ve desde este sector. La primera es la portada: se ve grande en la tienda.
+                      PNG, JPG o WEBP, hasta 5 MB.
+                    </p>
                   </div>
                 </div>
               ))}
