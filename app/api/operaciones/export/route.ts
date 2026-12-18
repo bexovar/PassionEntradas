@@ -42,6 +42,8 @@ const COLUMNAS = [
 // (inyección de fórmulas al abrir en Excel/Sheets).
 function celda(v: unknown): string {
   if (v == null) return "";
+  // Los importes de PostgreSQL pueden llegar como número o decimal en texto.
+  if (typeof v === "number" && Number.isFinite(v)) return String(v);
   let s = String(v);
   if (/^[=+\-@]/.test(s)) s = `'${s}`;
   if (/[",\n\r;]/.test(s)) s = `"${s.replace(/"/g, '""')}"`;
@@ -58,7 +60,7 @@ function fila(op: Operacion, ahora: Date): string {
     ETAPA_LABEL[etapaDe(op, ahora)],
     op.moneda,
     op.monto,
-    op.fee,
+    Number(op.fee),
     op.comprador_alias ?? "",
     op.vendedor_alias ?? "",
     op.fecha_evento ?? "",
