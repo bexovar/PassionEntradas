@@ -137,18 +137,23 @@ export async function POST(
 
   const decididaAt = new Date().toISOString();
 
+  const disponible = "reserva_hasta.is.null,reserva_hasta.lte." + decididaAt;
+  const conflicto = () => NextResponse.json(
+    { error: "Otro administrador ya resolvió o está procesando la solicitud" }, { status: 409 }
+  );
   if (accion === "rechazar") {
     const { data: rechazadas, error } = await admin
       .from("solicitudes_acceso")
       .update({ estado: "rechazada", decidida_por: decididaPor, decidida_at: decididaAt })
       .eq("id", id)
       .eq("estado", "pendiente")
-      // Solo para el registro: si otro admin la resolvió en el medio, no cambió nada.
+      .or(disponible)
       .select("id");
     if (error) {
       return NextResponse.json({ error: "No se pudo rechazar la solicitud" }, { status: 500 });
     }
-    if (rechazadas?.length) await registrarActividad(admin, actividadDecision(actor, sol, false));
+    if (!rechazadas?.length) return conflicto();
+    await registrarActividad(admin, actividadDecision(actor, sol, false));
     return NextResponse.json({ estado: "rechazada" });
   }
 
@@ -157,7 +162,20 @@ export async function POST(
   const plan = planAlAprobar(sol as any, await coincidenciasDeCuit(admin, sol.legajo), eleccion);
   if (!plan.ok) return NextResponse.json({ error: plan.error }, { status: 409 });
 
-  // Crear el usuario cliente.
+  // Reserva corta y exclusiva (0073) mientras se llama a Auth: mientras dura,
+  // nadie más puede rechazarla ni aprobarla. Si la llamada se corta, vence sola.
+  const reserva = crypto.randomUUID();
+  const { data: tomada, error: errorReserva } = await admin.from("solicitudes_acceso")
+    .update({
+      reserva_decision: reserva,
+      reserva_hasta: new Date(Date.now() + 120_000).toISOString(),
+      reserva_por: decididaPor,
+    })
+    .eq("id", id).eq("estado", "pendiente").or(disponible)
+    .select("id").maybeSingle();
+  if (errorReserva) return NextResponse.json({ error: "No se pudo reservar la solicitud" }, { status: 500 });
+  if (!tomada) return conflicto();
+
   const password = generarPassword(randomCrypto);
   const { data: created, error: createErr } = await admin.auth.admin.createUser({
     email: sol.email,
@@ -168,32 +186,46 @@ export async function POST(
     user_metadata: { nombre: sol.nombre, telefono: sol.telefono, legajo: sol.legajo, direccion: sol.direccion },
   });
   if (createErr || !created?.user) {
-    // Email ya registrado u otro fallo de Auth: no marcamos aprobada.
+    // Liberar solo nuestra reserva, nunca una aprobación ya confirmada.
+    await admin.from("solicitudes_acceso")
+      .update({ reserva_decision: null, reserva_hasta: null, reserva_por: null })
+      .eq("id", id).eq("reserva_decision", reserva).eq("estado", "pendiente");
     const msg = /already been registered|already exists/i.test(createErr?.message ?? "")
       ? "Ya existe un usuario con ese email"
       : `No se pudo crear el usuario: ${createErr?.message ?? "error desconocido"}`;
     return NextResponse.json({ error: msg }, { status: 409 });
   }
 
-  const { error: updErr } = await admin
-    .from("solicitudes_acceso")
+  // Se aprueba solo si la reserva sigue siendo nuestra. Si venció y otro admin
+  // decidió en el medio, la cuenta recién creada se borra: no queda un acceso
+  // sin solicitud aprobada que lo respalde.
+  const { data: aprobada, error: errorAprobar } = await admin.from("solicitudes_acceso")
     .update({
       estado: "aprobada",
       user_id: created.user.id,
       decidida_por: decididaPor,
       decidida_at: decididaAt,
+      reserva_decision: null,
+      reserva_hasta: null,
+      reserva_por: null,
     })
-    .eq("id", id)
-    .eq("estado", "pendiente");
-  if (updErr) {
-    // El usuario quedó creado; avisamos para no perder el rastro.
-    return NextResponse.json(
-      {
-        error:
-          "El usuario se creó pero no se pudo actualizar la solicitud. Revisá la cola antes de reintentar.",
-      },
-      { status: 500 }
-    );
+    .eq("id", id).eq("estado", "pendiente").eq("reserva_decision", reserva)
+    .select("id").maybeSingle();
+  if (errorAprobar || !aprobada) {
+    const { error: errorBorrar } = await admin.auth.admin.deleteUser(created.user.id);
+    if (errorBorrar) {
+      console.error("[decidir] no se pudo deshacer el usuario:", errorBorrar.message);
+      return NextResponse.json(
+        { error: "El usuario se creó pero no se pudo aprobar la solicitud. Revisá la cola antes de reintentar." },
+        { status: 500 }
+      );
+    }
+    await admin.from("solicitudes_acceso")
+      .update({ reserva_decision: null, reserva_hasta: null, reserva_por: null })
+      .eq("id", id).eq("reserva_decision", reserva).eq("estado", "pendiente");
+    return errorAprobar
+      ? NextResponse.json({ error: "No se pudo aprobar la solicitud. Probá de nuevo." }, { status: 500 })
+      : conflicto();
   }
 
   const asignada = await asignarOrganizacion(admin, {
