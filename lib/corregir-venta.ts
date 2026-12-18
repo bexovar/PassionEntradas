@@ -92,7 +92,8 @@ export function codigoNoCorregir(op: OpCorregible, lineas: number, final: Import
   if (lineas > 0) return "con_lineas";
   if (!Number.isInteger(final.cantidad) || final.cantidad < 1 || final.cantidad > 100) return "cantidad";
   if (!(final.monto > 0)) return "monto";
-  if (final.fee < 0 || final.fee > final.monto) return "comision";
+  // TKT-37: la comisión puede ser negativa (venta con pérdida), no mayor al total.
+  if (final.fee > final.monto) return "comision";
   if (final.moneda !== "ARS" && final.moneda !== "USD") return "moneda";
   if (motivoProveedorPago(op, final)) return "proveedor_pago";
   return null;
@@ -193,7 +194,7 @@ export function importesDeForm(
   if (!Number.isInteger(cantidad) || cantidad < 1 || cantidad > 100) {
     return { ok: false, error: "La cantidad tiene que ser de 1 a 100 entradas" };
   }
-  const unit = parsePrecio(form.costo, form.comision);
+  const unit = parsePrecio(form.costo, form.comision, "", { permitirPerdida: true });
   if (!unit.ok) return unit;
   return {
     ok: true,
@@ -228,7 +229,8 @@ export function parseImportesBody(
   }
   if ("fee" in body) {
     const f = Math.round(Number(body.fee) * 100) / 100;
-    if (!Number.isFinite(f) || f < 0) return { ok: false, error: "Comisión inválida" };
+    // Negativa vale (TKT-37): venta por debajo del costo.
+    if (!Number.isFinite(f)) return { ok: false, error: "Comisión inválida" };
     patch.fee = f;
   }
   // Sin valor no se toca (parseMoneda pasaría un vacío a USD sin avisar).

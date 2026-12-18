@@ -363,10 +363,20 @@ export default function OperacionCard({
 
             <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#6A6E7E]">
               {op.fecha_evento && <span>📅 {formatFecha(op.fecha_evento)}</span>}
-              <span>
-                Comisión{" "}
-                <span className="font-semibold text-body">{formatMonto(op.fee, op.moneda)}</span>
-              </span>
+              {/* Vendida por debajo del costo (TKT-37): pérdida en rojo. */}
+              {Number(op.fee) < 0 ? (
+                <span>
+                  Pérdida{" "}
+                  <span className="font-semibold text-estado-cancelada">
+                    −{formatMonto(-Number(op.fee), op.moneda)}
+                  </span>
+                </span>
+              ) : (
+                <span>
+                  Comisión{" "}
+                  <span className="font-semibold text-body">{formatMonto(op.fee, op.moneda)}</span>
+                </span>
+              )}
               {op.comprador_alias && (
                 <span>
                   {op.tipo === "operacion" ? "Comprador" : "Cliente"}{" "}
@@ -431,7 +441,8 @@ export default function OperacionCard({
                       <input
                         type="number"
                         inputMode="decimal"
-                        min={campo === "cantidad" ? 1 : 0}
+                        // La comisión puede ser negativa (TKT-37): venta con pérdida.
+                        min={campo === "cantidad" ? 1 : campo === "costo" ? 0 : undefined}
                         max={campo === "cantidad" ? 100 : undefined}
                         step={step}
                         // Proveedor pago: el costo y la cantidad ya se le pagaron así.
@@ -462,8 +473,13 @@ export default function OperacionCard({
                       <span className="font-semibold tabular-nums">
                         {formatMonto(importesNuevos.importes.monto, importesNuevos.importes.moneda)}
                       </span>
-                      {" · "}comisión{" "}
-                      <span className="font-semibold tabular-nums">
+                      {" · "}
+                      {importesNuevos.importes.fee < 0 ? "pérdida" : "comisión"}{" "}
+                      <span
+                        className={`font-semibold tabular-nums ${
+                          importesNuevos.importes.fee < 0 ? "text-estado-cancelada" : ""
+                        }`}
+                      >
                         {formatMonto(importesNuevos.importes.fee, importesNuevos.importes.moneda)}
                       </span>
                       <span className="text-muted"> (antes {formatMonto(op.monto, op.moneda)})</span>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parsePrecio, totalPrecio } from "./precios";
+import { gananciaDeVenta, parsePrecio, totalPrecio, ventaDeGanancia } from "./precios";
 
 describe("totalPrecio", () => {
   it("suma costo y comisión", () => {
@@ -61,5 +61,41 @@ describe("parsePrecio", () => {
     const r = parsePrecio("0", "0", " (sector 2)");
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error).toMatch(/\(sector 2\)$/);
+  });
+});
+
+describe("venta con pérdida (TKT-37)", () => {
+  it("por defecto la comisión negativa se rechaza", () => {
+    expect(parsePrecio("320000", "-30000").ok).toBe(false);
+  });
+
+  it("con permitirPerdida, comprada a 320.000 y vendida a 290.000", () => {
+    expect(parsePrecio("320000", "-30000", "", { permitirPerdida: true })).toEqual({
+      ok: true,
+      costo: 320000,
+      comision: -30000,
+      total: 290000,
+    });
+  });
+
+  it("aun con pérdida, la venta tiene que ser mayor a 0", () => {
+    const r = parsePrecio("320000", "-320000", "", { permitirPerdida: true });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/venta/);
+    expect(parsePrecio("10", "-20", "", { permitirPerdida: true }).ok).toBe(false);
+  });
+
+  it("el costo sigue sin poder ser negativo", () => {
+    expect(parsePrecio("-1", "10", "", { permitirPerdida: true }).ok).toBe(false);
+  });
+
+  it("ganancia = venta − costo, y al revés", () => {
+    expect(gananciaDeVenta("320000", "290000")).toBe(-30000);
+    expect(gananciaDeVenta("100.10", "130.30")).toBe(30.2);
+    expect(gananciaDeVenta("", "50")).toBe(50);
+    expect(gananciaDeVenta("100", "")).toBeNull();
+    expect(gananciaDeVenta("100", "abc")).toBeNull();
+    expect(ventaDeGanancia("320000", "-30000")).toBe(290000);
+    expect(ventaDeGanancia("320000", "")).toBeNull();
   });
 });

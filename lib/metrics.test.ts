@@ -11,6 +11,16 @@ const base = {
   cerrada_at: null as string | null, moneda: "USD" as const };
 
 describe("computeMetrics", () => {
+  it("una venta con pérdida resta de la comisión acumulada (TKT-37)", () => {
+    const m = computeMetrics([
+      { ...base, pago_confirmado_at: "2026-07-01T00:00:00Z" },
+      // Comprada a 320.000, vendida a 290.000: comisión −30.000.
+      { ...base, monto: 290_000, fee: -30_000, pago_confirmado_at: "2026-07-02T00:00:00Z" },
+    ]);
+    expect(m.plataMovida).toBe(390_000);
+    expect(m.comisionGanada).toBe(-20_000);
+  });
+
   it("suma plata, comisión y ventas solo con pago confirmado", () => {
     const m = computeMetrics([
       { ...base, pago_confirmado_at: "2026-07-01T00:00:00Z" },
