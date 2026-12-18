@@ -152,6 +152,7 @@ describe("reconciliarItem — sin entrada en el catálogo", () => {
     expect(r.tipo).toBe("consulta");
     expect(r.monto).toBe(0);
     expect(r.comision).toBe(0);
+    expect(r.ticket_id).toBeNull();
     expect(r.evento).toBe("Algo viejo");
   });
 
