@@ -48,7 +48,7 @@ export default async function ClientesPage() {
     cuentas = mockListSolicitudes()
       .filter((s) => s.estado === "aprobada" && s.user_id)
       .map((s) => ({ id: s.user_id as string, nombre: s.nombre, email: s.email, solicitudId: s.id, revocada: !!s.revocada_at }));
-    ops = mockListOps().map((o) => ({
+    ops = mockListOps().filter(o => !o.reembolso_at).map((o) => ({
       cliente_id: o.cliente_id ?? null,
       cliente_email: o.cliente_email ?? null,
       organizacion_id: o.organizacion_id ?? null,
@@ -80,6 +80,7 @@ export default async function ClientesPage() {
       admin
         .from("operaciones")
         .select("cliente_id, cliente_email, organizacion_id, monto, moneda, status, created_at, cerrada_at, pago_confirmado_at")
+        .is("reembolso_at", null)
         .order("created_at", { ascending: false })
         .limit(5000),
       admin.from("organizaciones").select("id, nombre, tipo, cuit, fusionada_en").is("fusionada_en", null).limit(2000),

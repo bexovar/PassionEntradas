@@ -180,6 +180,7 @@ export async function POST(
     fee: number;
     status: string;
     pago_confirmado_at: string | null;
+    reembolso_at?: string | null;
     fecha_evento: string | null;
     ticket_id: string | null;
     moneda?: "ARS" | "USD" | null;
@@ -205,7 +206,7 @@ export async function POST(
     const admin = createAdminSupabase();
     const { data, error } = await admin
       .from("operaciones")
-      .select("id, code, evento, monto, fee, moneda, cantidad, comprador_alias, status, pago_confirmado_at, fecha_evento, ticket_id, cliente_id, cliente_email")
+      .select("id, code, evento, monto, fee, moneda, cantidad, comprador_alias, status, pago_confirmado_at, reembolso_at, fecha_evento, ticket_id, cliente_id, cliente_email")
       .eq("id", params.id)
       .maybeSingle();
     if (error) {
@@ -224,6 +225,9 @@ export async function POST(
 
   if (!op) {
     return NextResponse.json({ error: "Operación no encontrada" }, { status: 404 });
+  }
+  if (op.reembolso_at) {
+    return NextResponse.json({ error: "No se factura una operación en reembolso." }, { status: 409 });
   }
   if (op.status === "cancelada") {
     return NextResponse.json(

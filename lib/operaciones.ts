@@ -206,8 +206,8 @@ export function operacionCompleta(op: Hitos): boolean {
 }
 
 /** Lo que habilita la factura: el cliente pagó y ya tiene su entrada. */
-export function sePuedeFacturar(op: Hitos): boolean {
-  return op.status !== "cancelada" && !!op.pago_confirmado_at;
+export function sePuedeFacturar(op: Hitos & Pick<Operacion, "reembolso_at" | "reembolsado_at">): boolean {
+  return op.status !== "cancelada" && !!op.pago_confirmado_at && !op.reembolso_at && !op.reembolsado_at;
 }
 
 // --- vocabulario PÚBLICO --------------------------------------------------

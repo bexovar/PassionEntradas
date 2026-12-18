@@ -39,6 +39,8 @@ type OpPendiente = Pick<
   | "confirmada_at"
   | "entrada_recibida_at"
   | "pago_confirmado_at"
+  | "reembolso_at"
+  | "reembolsado_at"
   | "cerrada_at"
   | "fecha_evento"
   | "created_at"
@@ -53,6 +55,7 @@ function diasHasta(fecha: string, ahora: Date): number | null {
 }
 
 export function pendienteDeOp(op: OpPendiente, ahora: Date): Pendiente | null {
+  if (op.reembolso_at || op.reembolsado_at) return null;
   const base = { clase: "op" as const, ref: op.id, code: op.code, evento: op.evento };
   if (necesitaConfirmar(op) && ahora.getTime() - Date.parse(op.created_at) >= HORAS_CONFIRMAR * H) {
     return { ...base, tipo: "confirmar", desde: op.created_at };
