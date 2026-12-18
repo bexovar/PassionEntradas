@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createServerSupabase, createAdminSupabase } from "@/lib/supabase/server";
 import { getRol, puedeVerTienda, nombreDe } from "@/lib/auth";
 import { formatMonto, generateCode, type TipoOperacion } from "@/lib/operaciones";
+import { cambioDeCatalogo, type EntradaActual } from "@/lib/vigencia-carrito";
 import { notificarVendedores, type WhatsappResult } from "@/lib/whatsapp";
 import { avisarEquipo } from "@/lib/avisos-equipo";
 import { baseUrlDe } from "@/lib/base-url";
@@ -29,7 +30,6 @@ import {
   RL_MAX_VENTANA,
   RL_VENTANA_MS,
   type ItemPedido,
-  type TicketRef,
 } from "@/lib/pedidos";
 import { actorDe, registrarActividad, type Actor } from "@/lib/actividad";
 
@@ -105,11 +105,13 @@ async function limiteExcedido(clienteId: string | null): Promise<string | null> 
 // --- Datos reales de la entrada ----------------------------------------------
 // Trae las filas de `tickets` contra las que se reconcilian los items del
 // carrito (la reconciliación en sí está en lib/pedidos.ts).
-async function buscarTickets(ids: string[]): Promise<Map<string, TicketRef>> {
-  const map = new Map<string, TicketRef>();
+async function buscarTickets(ids: string[]): Promise<Map<string, EntradaActual>> {
+  const map = new Map<string, EntradaActual>();
   if (ids.length === 0) return map;
   const guardar = (t: any) =>
     map.set(t.id, {
+      estado: t.estado,
+      disponible: t.disponible ?? t.estado === "book",
       evento: t.evento,
       categoria: t.categoria ?? null,
       precio_final: t.precio_final ?? null,
@@ -128,10 +130,11 @@ async function buscarTickets(ids: string[]): Promise<Map<string, TicketRef>> {
     }
     return map;
   }
-  const { data } = await createAdminSupabase()
+  const { data, error } = await createAdminSupabase()
     .from("tickets")
-    .select("id, evento, categoria, precio_final, stock, fecha, source, precio_origen, precio_costo, moneda_final")
+    .select("id, evento, categoria, precio_final, stock, fecha, estado, disponible, source, precio_origen, precio_costo, moneda_final")
     .in("id", ids);
+  if (error) throw error;
   for (const t of (data ?? []) as any[]) guardar(t);
   return map;
 }
@@ -209,14 +212,24 @@ export async function POST(request: Request) {
   // pasan a consulta en 0: el precio nunca sale del cliente.
   const refs = await buscarTickets(
     parsed.map((p) => p.ticket_id).filter((id): id is string => !!id)
-  );
+  ).catch(() => null);
+  if (!refs) return NextResponse.json({ error: ERROR_GENERICO }, { status: 503 });
   // La tienda muestra TODO en USD: el portal está en EUR y las propias en la
   // moneda con que se cargaron, y se convierten con las cotizaciones del panel.
   // Hay que aplicar la misma conversión acá o el monto guardado no sería el
   // precio que vio el cliente.
-  const sinConfig = { eurUsd: DEFAULT_EUR_USD, arsPorUsd: null };
+  const sinConfig = { eurUsd: DEFAULT_EUR_USD, arsPorUsd: null, portalActivo: false };
   const tasa = refs.size ? await fetchConfigTienda().catch(() => sinConfig) : sinConfig;
 
+  for (const item of parsed) {
+    const actual = item.ticket_id ? refs.get(item.ticket_id) : undefined;
+    if (!actual) continue;
+    if (actual.source === "portal" && !tasa.portalActivo) {
+      return NextResponse.json({ error: "El catálogo del proveedor está pausado. Revisá el carrito." }, { status: 409 });
+    }
+    const error = cambioDeCatalogo(actual, item.tipo);
+    if (error) return NextResponse.json({ error: actual.evento + ": " + error }, { status: 409 });
+  }
   const pedidoOriginal = [...parsed];
   // Para avisarle al cliente que parte de lo que pidió quedó a consultar por
   // falta de stock (no por otra razón, como no tener precio).
