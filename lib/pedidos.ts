@@ -5,7 +5,7 @@
 // avisos se disparan), y así se pueden testear sin levantar Next ni Supabase.
 // El route se queda con lo que no es puro: leer la base y responder HTTP.
 
-import { factorAVenta, monedaDeVenta, type MonedaVenta, type Tasas, type TicketSource } from "@/lib/tickets";
+import { precioPortalIncompatible, factorAVenta, monedaDeVenta, type MonedaVenta, type Tasas, type TicketSource } from "@/lib/tickets";
 import type { TipoOperacion } from "@/lib/operaciones";
 
 // La fila real de `tickets` contra la que se reconcilia un item del carrito.
@@ -52,6 +52,7 @@ export type ItemPedido = {
 // pesos, euros pasan a dólares. Si no, el monto guardado no sería el precio
 // que vio el cliente.
 export function precioVenta(t: TicketRef, tasa: number | Tasas): number | null {
+  if (precioPortalIncompatible(t.source, t.moneda_final)) return null;
   return aVenta(t.precio_final, t, tasa);
 }
 
