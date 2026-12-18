@@ -42,7 +42,7 @@ begin
             grupo->>'notas','pedido',p_cliente,p_email,grupo->>'sector',p_envio,p_idioma)
     returning id into op_id;
     insert into public.operacion_items(operacion_id,ticket_id,evento,sector,fecha_evento,cantidad,precio_unitario)
-      select op_id,l.ticket_id,l.evento,l.sector,l.fecha_evento,l.cantidad,l.monto/l.cantidad
+      select op_id,l.ticket_id,l.evento,l.sector,l.fecha_evento,l.cantidad,coalesce(l.monto/nullif(l.cantidad,0),0)
         from jsonb_to_recordset(grupo->'lineas') as l(ticket_id text,evento text,sector text,fecha_evento date,cantidad integer,monto numeric);
     if not found then raise exception 'Pedido sin líneas'; end if;
     cantidad_total := cantidad_total + (grupo->>'cantidad')::integer;
