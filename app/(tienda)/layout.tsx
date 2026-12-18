@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Spline_Sans } from "next/font/google";
+import { modoDemo } from "@/lib/entorno";
 import { CartProvider, CartBar } from "@/components/tienda/Cart";
 import { WhatsAppFlotante } from "@/components/WhatsAppFlotante";
 import "./tienda.css";
@@ -22,7 +23,7 @@ export const metadata: Metadata = {
 export default function TiendaLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className={`tienda ${spline.variable}`}>
-      <CartProvider>
+      <CartProvider demo={modoDemo()}>
         <div className="tienda-app">{children}</div>
         <CartBar />
         {/* En todas las pantallas del agente, públicas y logueadas. */}
