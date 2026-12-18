@@ -1,3 +1,4 @@
+import { filtroConsultas, LIMITE_PEDIDOS } from "@/lib/alcance-pedidos";
 import { NextResponse } from "next/server";
 import { createAdminSupabase } from "@/lib/supabase/server";
 import { getRol, puedeVerTienda } from "@/lib/auth";
@@ -60,12 +61,17 @@ export async function GET() {
     ? `cliente_id.eq.${user.id},organizacion_id.eq.${orgVisible}`
     : `cliente_id.eq.${user.id}`;
   const [ops, consultas, textos] = await Promise.all([
-    admin.from("operaciones").select("id, updated_at").or(deQuien).limit(200),
+    admin.from("operaciones").select("id, updated_at").or(deQuien)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(LIMITE_PEDIDOS),
     admin
       .from("consultas")
       .select("updated_at, estado, vence_at")
-      .or(deQuien)
-      .limit(200),
+      .or(filtroConsultas(deQuien))
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(LIMITE_PEDIDOS),
     admin.from("textos_config").select("updated_at").like("key", "pago_%"),
   ]);
   if (ops.error || consultas.error || textos.error) {
