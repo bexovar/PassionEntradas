@@ -1,3 +1,4 @@
+import { filtroConsultas, LIMITE_PEDIDOS } from "@/lib/alcance-pedidos";
 import { redirect } from "next/navigation";
 import { createAdminSupabase } from "@/lib/supabase/server";
 import { getRol, puedeVerTienda } from "@/lib/auth";
@@ -198,7 +199,8 @@ export default async function MisPedidosPage() {
       )
       .or(deQuien)
       .order("created_at", { ascending: false })
-      .limit(200);
+      .order("id", { ascending: false })
+      .limit(LIMITE_PEDIDOS);
     // Doble chequeo en código de lo que se filtró en la consulta.
     const quien = { userId: user.id, miembro };
     const ops = ((data ?? []) as (OpRow & { organizacion_id?: string | null })[]).filter((o) =>
@@ -208,16 +210,14 @@ export default async function MisPedidosPage() {
     // Las pendientes y cotizadas, y las cerradas sin pedido del último mes (para que
     // vea qué pasó con ellas). Una consulta ya convertida se ve como la
     // operación que originó; mostrar las dos duplicaría el mismo pedido.
-    const haceUnMes = new Date(Date.now() - 30 * 86400_000).toISOString();
     const { data: dataC } = await admin
       .from("consultas")
       .select("id, cliente_id, organizacion_id, code, evento, sector, cantidad, fecha_evento, created_at, estado, moneda, cotizacion_monto, cotizacion_version, vence_at")
       // Un solo .or: de quién es Y en qué estado está.
-      .or(
-        `and(or(${deQuien}),or(estado.in.(pendiente,cotizada),and(estado.in.(cancelada,descartada,rechazada),updated_at.gte.${haceUnMes})))`
-      )
+      .or(filtroConsultas(deQuien))
       .order("created_at", { ascending: false })
-      .limit(200);
+      .order("id", { ascending: false })
+      .limit(LIMITE_PEDIDOS);
     const consultas = ((dataC ?? []) as (ConsultaRow & { organizacion_id?: string | null })[]).filter((c) =>
       veElPedido(quien, { cliente_id: c.cliente_id ?? null, organizacion_id: c.organizacion_id })
     );
