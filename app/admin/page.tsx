@@ -1,6 +1,6 @@
-import { incluirPendientes } from "@/lib/pendientes-panel";
 ﻿import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { incluirPendientes } from "@/lib/pendientes-panel";
 import { createAdminSupabase } from "@/lib/supabase/server";
 import { getRol } from "@/lib/auth";
 import { computeMetrics, metricasDominantes, type Metrics } from "@/lib/metrics";
