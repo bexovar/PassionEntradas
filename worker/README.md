@@ -220,7 +220,7 @@ Ver [`.env.example`](.env.example) para la lista completa y comentada.
 | `PE_DETAIL_THROTTLE_MS` | `1000` | Pausa entre fetches de detalle (cortesía). |
 | `PE_MAX_DETAILS_PER_CYCLE` | `0` | Tope de detalles por ciclo (0 = sin límite). |
 | `PRICE_MARKUP` | `0.20` | Markup fijo (+20 %). |
-| `CONVERT_TO_ARS` | `false` | Si `true`, convierte EUR→ARS. |
+| `CONVERT_TO_ARS` | `false` | Solo simulación local. La sincronización siempre publica EUR para la tienda. |
 | `EUR_ARS_RATE` | — | Tasa EUR→ARS (obligatoria si conversión `true`). |
 | `ARS_ROUND_TO` | `100` | Redondeo ARS (100 = al cien; 1 = entero). |
 | `SYNC_INTERVAL_MS` | `300000` | Espera **entre** ciclos (5 min; N+1 por detalle). |
