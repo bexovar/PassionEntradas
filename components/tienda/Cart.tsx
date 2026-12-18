@@ -184,15 +184,31 @@ export function CartBar() {
     }
   }, [count, estado]);
 
+  // Mantener la clave hasta recibir confirmación, incluso si se pierde la respuesta.
+  const intento = useRef<{ contenido: string; clave: string } | null>(null);
+
   async function enviar() {
     if (estado === "sending" || items.length === 0) return;
     if (Date.now() - abiertoAt.current < 400) return;
     setEstado("sending");
     setError("");
     try {
+      const contenido = JSON.stringify(items);
+      if (intento.current?.contenido !== contenido) {
+        // Conservar solo una huella y la clave en esta pestaña para reintentos tras recargar.
+        const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(contenido));
+        const huella = Array.from(new Uint8Array(bytes)).join("-");
+        let clave = crypto.randomUUID() as string;
+        try {
+          const previo = JSON.parse(sessionStorage.getItem("tm_envio_pendiente") ?? "null");
+          if (previo?.huella === huella && typeof previo.clave === "string") clave = previo.clave;
+          sessionStorage.setItem("tm_envio_pendiente", JSON.stringify({ huella, clave }));
+        } catch { /* sin almacenamiento, se conserva en memoria */ }
+        intento.current = { contenido, clave };
+      }
       const res = await fetch("/api/pedidos", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": intento.current.clave },
         body: JSON.stringify({
           lang: releerLang(),
           items: items.map((i) => ({
@@ -212,6 +228,8 @@ export function CartBar() {
         setEstado("err");
         return;
       }
+      try { sessionStorage.removeItem("tm_envio_pendiente"); } catch { /* solo memoria */ }
+      intento.current = null;
       clear();
       setAConsulta(Number(data.aConsultaPorStock) || 0);
       setEstado("done");
