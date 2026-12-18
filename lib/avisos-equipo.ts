@@ -200,6 +200,7 @@ export async function correrRecordatorios(
         .from("operaciones")
         .select("id, code, evento, status, tipo, confirmada_at, entrada_recibida_at, pago_confirmado_at, cerrada_at, fecha_evento, created_at, vendedor_alias")
         .neq("status", "cancelada")
+        .is("reembolso_at", null)
         .is("cerrada_at", null)
         .order("created_at", { ascending: false })
         .limit(1000),

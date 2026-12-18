@@ -1447,8 +1447,10 @@ export function mockAceptarCotizacion(
   c.resuelta_at = ahora;
   c.resuelta_por = opts.quien;
   c.updated_at = ahora;
-  // Nace confirmado: toma su stock ya (ver lib/stock.ts).
-  mockStockOperacion(op, true);
+  if (op.confirmada_at) {
+    op.pago_pedido_at = op.confirmada_at;
+    mockStockOperacion(op, true);
+  }
   return { ok: true, op };
 }
 

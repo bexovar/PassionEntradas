@@ -24,7 +24,8 @@ export interface CycleDeps {
 function pricingOptions(cfg: Config): PricingOptions {
   return {
     markup: cfg.PRICE_MARKUP,
-    convertToArs: cfg.CONVERT_TO_ARS,
+    // El contrato de tickets del portal es EUR. La tienda convierte a USD.
+    convertToArs: false,
     eurArsRate: cfg.EUR_ARS_RATE,
     arsRoundTo: cfg.ARS_ROUND_TO,
   };
@@ -48,6 +49,7 @@ export async function runSyncCycle(deps: CycleDeps): Promise<SyncSummary> {
   // 2. Validar con zod + aplicar markup. Descartar inválidos y contar.
   // El margen sale de la tabla `margenes` (editable desde el panel), con
   // PRICE_MARKUP de config como fallback si no hay reglas.
+  if (cfg.CONVERT_TO_ARS) log.warn("CONVERT_TO_ARS se ignora al publicar: el catálogo del portal requiere EUR");
   const opts = pricingOptions(cfg);
   const reglas = await repo.fetchMargenes();
   const rows: TicketRow[] = [];

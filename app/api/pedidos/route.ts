@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createServerSupabase, createAdminSupabase } from "@/lib/supabase/server";
 import { getRol, puedeVerTienda, nombreDe } from "@/lib/auth";
 import { formatMonto, generateCode, type TipoOperacion } from "@/lib/operaciones";
+import { cambioDeCatalogo, type EntradaActual } from "@/lib/vigencia-carrito";
 import { notificarVendedores, type WhatsappResult } from "@/lib/whatsapp";
 import { avisarEquipo } from "@/lib/avisos-equipo";
 import { baseUrlDe } from "@/lib/base-url";
@@ -29,7 +31,6 @@ import {
   RL_MAX_VENTANA,
   RL_VENTANA_MS,
   type ItemPedido,
-  type TicketRef,
 } from "@/lib/pedidos";
 import { actorDe, registrarActividad, type Actor } from "@/lib/actividad";
 
@@ -105,11 +106,13 @@ async function limiteExcedido(clienteId: string | null): Promise<string | null> 
 // --- Datos reales de la entrada ----------------------------------------------
 // Trae las filas de `tickets` contra las que se reconcilian los items del
 // carrito (la reconciliación en sí está en lib/pedidos.ts).
-async function buscarTickets(ids: string[]): Promise<Map<string, TicketRef>> {
-  const map = new Map<string, TicketRef>();
+async function buscarTickets(ids: string[]): Promise<Map<string, EntradaActual>> {
+  const map = new Map<string, EntradaActual>();
   if (ids.length === 0) return map;
   const guardar = (t: any) =>
     map.set(t.id, {
+      estado: t.estado,
+      disponible: t.disponible ?? t.estado === "book",
       evento: t.evento,
       categoria: t.categoria ?? null,
       precio_final: t.precio_final ?? null,
@@ -128,10 +131,11 @@ async function buscarTickets(ids: string[]): Promise<Map<string, TicketRef>> {
     }
     return map;
   }
-  const { data } = await createAdminSupabase()
+  const { data, error } = await createAdminSupabase()
     .from("tickets")
-    .select("id, evento, categoria, precio_final, stock, fecha, source, precio_origen, precio_costo, moneda_final")
+    .select("id, evento, categoria, precio_final, stock, fecha, estado, disponible, source, precio_origen, precio_costo, moneda_final")
     .in("id", ids);
+  if (error) throw error;
   for (const t of (data ?? []) as any[]) guardar(t);
   return map;
 }
@@ -142,17 +146,30 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: ctx.error }, { status: ctx.status });
   }
 
-  const limite = await limiteExcedido(ctx.cliente_id);
-  if (limite) {
-    return NextResponse.json({ error: limite }, { status: 429 });
-  }
-
   let body: any;
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ error: "JSON inválido" }, { status: 400 });
   }
+
+  const clave = request.headers.get("Idempotency-Key") ?? crypto.randomUUID();
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(clave) || !body) {
+    return NextResponse.json({ error: "Envío inválido" }, { status: 400 });
+  }
+  const huella = createHash("sha256").update(JSON.stringify(body.items ?? body)).digest("hex");
+  // Un reintento de algo ya grabado debe funcionar aunque haya cambiado el catálogo.
+  if (!isMock() && ctx.cliente_id) {
+    const { data: recibo, error } = await createAdminSupabase().from("recibos_carrito")
+      .select("huella, respuesta").eq("cliente_id", ctx.cliente_id).eq("clave", clave).maybeSingle();
+    if (error) return NextResponse.json({ error: ERROR_GENERICO }, { status: 503 });
+    if (recibo) {
+      if (recibo.huella !== huella) return NextResponse.json({ error: "El carrito cambió" }, { status: 409 });
+      return NextResponse.json(recibo.respuesta);
+    }
+  }
+  const limite = await limiteExcedido(ctx.cliente_id);
+  if (limite) return NextResponse.json({ error: limite }, { status: 429 });
 
   // El carrito manda { items: [...] }; se acepta también un item suelto
   // (compat: { tipo, evento, ... }) envolviéndolo en un array.
@@ -209,14 +226,24 @@ export async function POST(request: Request) {
   // pasan a consulta en 0: el precio nunca sale del cliente.
   const refs = await buscarTickets(
     parsed.map((p) => p.ticket_id).filter((id): id is string => !!id)
-  );
+  ).catch(() => null);
+  if (!refs) return NextResponse.json({ error: ERROR_GENERICO }, { status: 503 });
   // La tienda muestra TODO en USD: el portal está en EUR y las propias en la
   // moneda con que se cargaron, y se convierten con las cotizaciones del panel.
   // Hay que aplicar la misma conversión acá o el monto guardado no sería el
   // precio que vio el cliente.
-  const sinConfig = { eurUsd: DEFAULT_EUR_USD, arsPorUsd: null };
+  const sinConfig = { eurUsd: DEFAULT_EUR_USD, arsPorUsd: null, portalActivo: false };
   const tasa = refs.size ? await fetchConfigTienda().catch(() => sinConfig) : sinConfig;
 
+  for (const item of parsed) {
+    const actual = item.ticket_id ? refs.get(item.ticket_id) : undefined;
+    if (!actual) continue;
+    if (actual.source === "portal" && !tasa.portalActivo) {
+      return NextResponse.json({ error: "El catálogo del proveedor está pausado. Revisá el carrito." }, { status: 409 });
+    }
+    const error = cambioDeCatalogo(actual, item.tipo);
+    if (error) return NextResponse.json({ error: actual.evento + ": " + error }, { status: 409 });
+  }
   const pedidoOriginal = [...parsed];
   // Para avisarle al cliente que parte de lo que pidió quedó a consultar por
   // falta de stock (no por otra razón, como no tener precio).
@@ -347,127 +374,39 @@ export async function POST(request: Request) {
     }
   } else {
     const admin = createAdminSupabase();
-    // Si falla una operación a mitad de un carrito de dos monedas, se borran
-    // las que ya se habían creado: nada a medias en el panel.
-    const deshacer = async () => {
-      if (operaciones.length) {
-        await admin.from("operaciones").delete().in("id", operaciones.map((o) => o.id));
-      }
+    type Recibo = {
+      repetido: boolean;
+      respuesta: { operaciones: { id: string; code: string }[]; consultas: { id: string; code: string }[] };
     };
-
-    for (const g of grupos) {
-      const resumen = resumenOperacion(g.lineas);
-      let creada: Creada | null = null;
-      // Reintento por colisión de code (23505); muy improbable.
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const { data, error } = await admin
-          .from("operaciones")
-          .insert({
-            code: generateCode(),
-            evento: resumen.evento,
-            comprador_alias: ctx.comprador,
-            monto: resumen.monto,
-            // Siempre explícita: la base tenía default 'USD' y una operación
-            // en pesos sin moneda quedaba como dólares (el pedido de Boca).
-            moneda: g.moneda,
-            cantidad: resumen.cantidad,
-            fee: comisionDe(g.lineas),
-            ticket_id: resumen.ticket_id,
-            fecha_evento: resumen.fecha_evento,
-            notas: notasDePedido(g.lineas),
-            tipo: "pedido",
-            cliente_id: ctx.cliente_id,
-            cliente_email: ctx.cliente_email,
-            sector: resumen.sector,
-            envio_id: envioId,
-          })
-          .select("id, code, evento, monto, cantidad")
-          .single();
-        if (!error && data) {
-          creada = { ...(data as Omit<Creada, "moneda" | "lineas">), moneda: g.moneda, lineas: g.lineas };
-          break;
-        }
-        if (error && (error as any).code !== "23505") {
-          await deshacer();
-          console.error("[pedidos] no se pudo crear la operación:", error.message);
-          return NextResponse.json({ error: ERROR_GENERICO }, { status: 500 });
-        }
-      }
-      if (!creada) {
-        await deshacer();
-        return NextResponse.json(
-          { error: "No se pudo registrar el pedido, reintentá" },
-          { status: 500 }
-        );
-      }
-      operaciones.push(creada);
-
-      // El idioma va aparte y sin chequear: si la columna todavía no existe
-      // (migración 0045 sin aplicar) el pedido no se puede caer por eso.
-      if (idiomaElegido) {
-        await admin.from("operaciones").update({ idioma: idiomaElegido }).eq("id", creada.id);
-      }
-
-      // Las líneas. Si fallan, la operación queda sin detalle: se borra para
-      // no dejar una operación a medias en el panel.
-      const { error: errItems } = await admin.from("operacion_items").insert(
-        g.lineas.map((l) => ({
-          operacion_id: creada!.id,
-          ticket_id: l.ticket_id,
-          evento: l.evento,
-          sector: l.sector,
-          fecha_evento: l.fecha_evento,
-          cantidad: l.cantidad,
-          precio_unitario: l.cantidad > 0 ? l.monto / l.cantidad : 0,
-        }))
-      );
-      if (errItems) {
-        await deshacer();
-        return NextResponse.json(
-          { error: "No se pudo registrar el detalle del pedido, reintentá" },
-          { status: 500 }
-        );
-      }
+    let recibo: Recibo | null = null;
+    // Una colisión de código revierte el envío entero. Reintentar con códigos nuevos.
+    for (let intento = 0; intento < 5; intento++) {
+      const { data, error } = await admin.rpc("guardar_carrito", {
+        p_cliente: ctx.cliente_id, p_clave: clave, p_huella: huella, p_envio: envioId,
+        p_email: ctx.cliente_email, p_comprador: ctx.comprador, p_idioma: idiomaElegido,
+        p_por_stock: aConsultaPorStock,
+        p_pedidos: grupos.map(g => ({
+          ...resumenOperacion(g.lineas), code: generateCode(), moneda: g.moneda,
+          fee: comisionDe(g.lineas), notas: notasDePedido(g.lineas), lineas: g.lineas,
+        })),
+        p_consultas: lineasConsulta.map(l => ({ ...l, code: generateCode(), notas: notasDeConsulta(l, ctx) })),
+      });
+      if (!error) { recibo = data as Recibo; break; }
+      if (error.code === "P0001") return NextResponse.json({ error: "Revisá el carrito e intentá de nuevo" }, { status: 409 });
+      if (error.code !== "23505") { console.error("[pedidos]", error.message); break; }
     }
+    if (!recibo) return NextResponse.json({ error: ERROR_GENERICO }, { status: 500 });
+    if (recibo.repetido) return NextResponse.json(recibo.respuesta);
 
-    for (const l of lineasConsulta) {
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const { data, error } = await admin
-          .from("consultas")
-          .insert({
-            code: generateCode(),
-            envio_id: envioId,
-            cliente_id: ctx.cliente_id,
-            cliente_email: ctx.cliente_email,
-            comprador_alias: ctx.comprador,
-            ticket_id: l.ticket_id,
-            evento: l.evento,
-            sector: l.sector,
-            fecha_evento: l.fecha_evento,
-            cantidad: l.cantidad,
-            // Moneda en que se va a cobrar esa entrada: la cotización arranca
-            // en esa moneda (una consulta de una entrada en pesos se cotiza en
-            // pesos). null si no está vinculada a una entrada del catálogo.
-            moneda: l.moneda ?? null,
-            notas: notasDeConsulta(l, ctx),
-          })
-          .select("id, code, evento")
-          .single();
-        if (!error && data) {
-          consultasCreadas.push(data as { id: string; code: string; evento: string });
-          lineaDeConsulta.set((data as { id: string }).id, l);
-          // Igual que en la operación: aparte y sin chequear (ver arriba).
-          if (idiomaElegido) {
-            await admin.from("consultas").update({ idioma: idiomaElegido }).eq("id", (data as { id: string }).id);
-          }
-          break;
-        }
-        if (error && (error as any).code !== "23505") {
-          console.error("[pedidos] no se pudo crear la consulta:", error.message);
-          return NextResponse.json({ error: ERROR_GENERICO }, { status: 500 });
-        }
-      }
-    }
+    recibo.respuesta.operaciones.forEach(({ id, code }, i) => {
+      const { moneda, lineas } = grupos[i];
+      operaciones.push({ ...resumenOperacion(lineas), id, code, moneda, lineas });
+    });
+    recibo.respuesta.consultas.forEach(({ id, code }, i) => {
+      const linea = lineasConsulta[i];
+      consultasCreadas.push({ id, code, evento: linea.evento });
+      lineaDeConsulta.set(id, linea);
+    });
   }
 
   // Registro de actividad: una línea por cada operación y cada consulta

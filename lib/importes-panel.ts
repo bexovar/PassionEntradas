@@ -12,9 +12,7 @@ import type { Moneda } from "@/lib/operaciones";
 //  - Comisión y ventas acumuladas: las de Métricas (RPC metricas_operaciones),
 //    todo el historial, no solo lo cargado en el panel.
 //
-// Por cobrar y a pagar se calculan con las operaciones del panel (las
-// abiertas son las recientes, entran en el tope de 1000) para que cambien en
-// el momento al marcar un paso.
+// El panel incluye todas las pendientes además del historial reciente.
 //
 // Una fila por moneda: pesos y dólares nunca se suman ni se convierten, pero
 // se ven las dos. Antes el panel mostraba solo la moneda principal de

@@ -5,7 +5,7 @@
 // avisos se disparan), y así se pueden testear sin levantar Next ni Supabase.
 // El route se queda con lo que no es puro: leer la base y responder HTTP.
 
-import { factorAVenta, monedaDeVenta, type MonedaVenta, type Tasas, type TicketSource } from "@/lib/tickets";
+import { precioPortalIncompatible, factorAVenta, monedaDeVenta, type MonedaVenta, type Tasas, type TicketSource } from "@/lib/tickets";
 import type { TipoOperacion } from "@/lib/operaciones";
 
 // La fila real de `tickets` contra la que se reconcilia un item del carrito.
@@ -52,6 +52,7 @@ export type ItemPedido = {
 // pesos, euros pasan a dólares. Si no, el monto guardado no sería el precio
 // que vio el cliente.
 export function precioVenta(t: TicketRef, tasa: number | Tasas): number | null {
+  if (precioPortalIncompatible(t.source, t.moneda_final)) return null;
   return aVenta(t.precio_final, t, tasa);
 }
 
@@ -59,6 +60,9 @@ export function precioVenta(t: TicketRef, tasa: number | Tasas): number | null {
 // null cuando no hay dato de costo cargado.
 export function costoVenta(t: TicketRef, tasa: number | Tasas): number | null {
   const crudo = t.source === "portal" ? t.precio_origen : t.precio_costo;
+  // Costo 0 cargado a mano = cortesía o canje: la comisión es el precio entero.
+  // En el portal, precio_origen 0 es "sin precio" (las on_request), no gratis.
+  if (crudo != null && Number(crudo) === 0 && t.source !== "portal") return 0;
   return aVenta(crudo ?? null, t, tasa);
 }
 
@@ -78,7 +82,7 @@ function aVenta(valor: number | null, t: TicketRef, tasa: number | Tasas): numbe
 // a consulta en 0 para que el staff lo cotice. Nunca se guarda un precio que
 // puso el cliente (si no, cualquiera crea un pedido de una final por USD 1).
 export function reconciliarItem(p: ItemPedido, t: TicketRef | undefined, tasa: number | Tasas): ItemPedido {
-  if (!t) return { ...p, tipo: "consulta", monto: 0, comision: 0 };
+  if (!t) return { ...p, ticket_id: null, tipo: "consulta", monto: 0, comision: 0 };
   const out: ItemPedido = { ...p };
 
   if (t.evento) out.evento = t.evento;

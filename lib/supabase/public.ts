@@ -89,6 +89,7 @@ async function leerCatalogoPaginado(hoy: string): Promise<FilaCatalogo[]> {
         "id,evento,competicion,fecha,ciudad,categoria,precio_final,moneda_final,stock,estado,source,disponible,imagen_url,zona_color"
       )
       // Eventos vigentes (sin fecha o de hoy en adelante, día argentino).
+      .eq("vigente", true)
       .or(`fecha.is.null,fecha.gte.${hoy}`)
       // NOT (book y retirada) = no-book O disponible. Las on_request
       // vigentes vienen con disponible=false por diseño y se quedan

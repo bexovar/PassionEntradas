@@ -13,6 +13,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { createClient } from "@/lib/supabase/client";
+import { claveCarrito, leerCarrito } from "@/lib/carrito-cuenta";
 import Link from "next/link";
 import { fmtPrice, type MonedaVenta } from "@/lib/tickets";
 import { TX, type Lang } from "@/lib/tienda-i18n";
@@ -35,6 +37,7 @@ export type CartItem = {
 };
 
 type CartCtx = {
+  clave: string | null;
   items: CartItem[];
   count: number;
   has: (key: string) => boolean;
@@ -52,37 +55,45 @@ export function useCart(): CartCtx {
   return c;
 }
 
-const STORAGE = "tm_cart";
+export function CartProvider({ children, demo = false }: { children: React.ReactNode; demo?: boolean }) {
+  const [cuenta, setCuenta] = useState<string | null>(demo ? "demo" : null);
+  useEffect(() => {
+    // La clave histórica no tiene dueño identificable, nunca se importa.
+    try { localStorage.removeItem("tm_cart"); } catch { /* almacenamiento deshabilitado */ }
+    if (demo) return;
+    const { data } = createClient().auth.onAuthStateChange((_event, session) => {
+      setCuenta(session?.user.id ?? null);
+    });
+    return () => data.subscription.unsubscribe();
+  }, [demo]);
 
-export function CartProvider({ children }: { children: React.ReactNode }) {
-  const [items, setItems] = useState<CartItem[]>([]);
-  const [ready, setReady] = useState(false);
+  // Al cambiar la identidad, ocultar la selección anterior en el mismo render.
+  // No remontar la página de login o recuperación al recibir la sesión inicial.
+  const clave = claveCarrito(cuenta);
+  const [carrito, setCarrito] = useState<{ clave: string | null; items: CartItem[] }>({ clave: null, items: [] });
+  const items = carrito.clave === clave ? carrito.items : [];
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) setItems(parsed);
-      }
-    } catch {
-      /* carrito corrupto: arranca vacío */
-    }
-    setReady(true);
-  }, []);
+    let guardados: CartItem[] = [];
+    try { guardados = leerCarrito<CartItem>(localStorage, clave); } catch { /* solo memoria */ }
+    setCarrito({ clave, items: guardados });
+  }, [clave]);
 
   useEffect(() => {
-    if (!ready) return;
-    try {
-      localStorage.setItem(STORAGE, JSON.stringify(items));
-    } catch {
-      /* sin storage: el carrito igual funciona en memoria */
-    }
-  }, [items, ready]);
+    if (!clave || carrito.clave !== clave) return;
+    try { localStorage.setItem(clave, JSON.stringify(carrito.items)); } catch { /* solo memoria */ }
+  }, [carrito, clave]);
+
+  const setItems = useCallback((cambio: (prev: CartItem[]) => CartItem[]) => {
+    // Una respuesta de la sesión anterior no debe vaciar el carrito nuevo.
+    setCarrito(actual => clave && actual.clave === clave
+      ? { clave, items: cambio(actual.items) }
+      : actual);
+  }, [clave]);
 
   const add = useCallback((item: CartItem) => {
     setItems((prev) => (prev.some((i) => i.key === item.key) ? prev : [...prev, item]));
-  }, []);
+  }, [setItems]);
   // Cambia la cantidad de una línea, topeada por su stock. Bajar de 1 la quita.
   const setQty = useCallback((key: string, cantidad: number) => {
     setItems((prev) => {
@@ -93,15 +104,15 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         return { ...i, cantidad: Math.min(Math.trunc(cantidad), max) };
       });
     });
-  }, []);
+  }, [setItems]);
   const remove = useCallback((key: string) => {
     setItems((prev) => prev.filter((i) => i.key !== key));
-  }, []);
-  const clear = useCallback(() => setItems([]), []);
+  }, [setItems]);
+  const clear = useCallback(() => setItems(() => []), [setItems]);
   const has = useCallback((key: string) => items.some((i) => i.key === key), [items]);
 
   return (
-    <Ctx.Provider value={{ items, count: items.length, has, add, setQty, remove, clear }}>
+    <Ctx.Provider value={{ clave, items, count: items.length, has, add, setQty, remove, clear }}>
       {children}
     </Ctx.Provider>
   );
@@ -139,6 +150,11 @@ type Estado = "idle" | "sending" | "done" | "err";
 // Barra flotante + hoja de revisión. Se renderiza una vez, a nivel layout de
 // la tienda; se muestra sola cuando hay entradas en el carrito.
 export function CartBar() {
+  const { clave } = useCart();
+  return clave ? <BarraDeCuenta key={clave} /> : null;
+}
+
+function BarraDeCuenta() {
   const { items, count, setQty, remove, clear } = useCart();
   const [lang, releerLang] = useLang();
   const c = TX[lang].carrito;
@@ -184,15 +200,31 @@ export function CartBar() {
     }
   }, [count, estado]);
 
+  // Mantener la clave hasta recibir confirmación, incluso si se pierde la respuesta.
+  const intento = useRef<{ contenido: string; clave: string } | null>(null);
+
   async function enviar() {
     if (estado === "sending" || items.length === 0) return;
     if (Date.now() - abiertoAt.current < 400) return;
     setEstado("sending");
     setError("");
     try {
+      const contenido = JSON.stringify(items);
+      if (intento.current?.contenido !== contenido) {
+        // Conservar solo una huella y la clave en esta pestaña para reintentos tras recargar.
+        const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(contenido));
+        const huella = Array.from(new Uint8Array(bytes)).join("-");
+        let clave = crypto.randomUUID() as string;
+        try {
+          const previo = JSON.parse(sessionStorage.getItem("tm_envio_pendiente") ?? "null");
+          if (previo?.huella === huella && typeof previo.clave === "string") clave = previo.clave;
+          sessionStorage.setItem("tm_envio_pendiente", JSON.stringify({ huella, clave }));
+        } catch { /* sin almacenamiento, se conserva en memoria */ }
+        intento.current = { contenido, clave };
+      }
       const res = await fetch("/api/pedidos", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": intento.current.clave },
         body: JSON.stringify({
           lang: releerLang(),
           items: items.map((i) => ({
@@ -212,6 +244,8 @@ export function CartBar() {
         setEstado("err");
         return;
       }
+      try { sessionStorage.removeItem("tm_envio_pendiente"); } catch { /* solo memoria */ }
+      intento.current = null;
       clear();
       setAConsulta(Number(data.aConsultaPorStock) || 0);
       setEstado("done");

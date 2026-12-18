@@ -271,24 +271,18 @@ export async function PATCH(
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  // Stock de entradas propias: se toma cuando el pedido queda confirmado y se
-  // devuelve al cancelar (ver lib/stock.ts y la función stock_operacion).
-  // Fail-soft: si falla, la operación ya quedó actualizada igual y el stock se
-  // corrige desde Entradas; se avisa en la respuesta.
+  // La migración 0067 ya movió el stock en la misma transacción.
+  // UPDATE RETURNING no incluye las escrituras de un trigger AFTER.
   let aviso: string | null = null;
   const mov = movimientoDeStock(action, current as Operacion, data as Operacion);
   if (mov) {
-    const { data: lineas, error: errStock } = await admin.rpc("stock_operacion", {
-      p_op: params.id,
-      p_tomar: mov === "tomar",
-    });
-    if (errStock) {
-      console.error(`[stock] no se pudo ${mov} stock de ${params.id}: ${errStock.message}`);
-      aviso = "No se pudo actualizar el stock de la tienda; revisalo en Entradas.";
-    } else {
-      if (mov === "tomar") aviso = avisoDeSobreventa(lineas as LineaDescontada[]);
-      // La tienda muestra el stock: reflejarlo al instante.
-      refrescarTienda();
+    refrescarTienda();
+    if (mov === "tomar") {
+      const { data: reserva, error: lectura } = await admin.from("operaciones")
+        .select("stock_descontado").eq("id", params.id).maybeSingle();
+      aviso = lectura || !reserva
+        ? "No se pudo consultar la reserva. Revisá el stock en Entradas."
+        : avisoDeSobreventa(reserva.stock_descontado as LineaDescontada[]);
     }
   }
 

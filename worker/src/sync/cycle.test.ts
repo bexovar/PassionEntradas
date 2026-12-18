@@ -60,6 +60,13 @@ const deps = (repo: ReturnType<typeof makeRepo>) => ({
 
 beforeEach(() => vi.clearAllMocks());
 
+it("publica EUR aunque el entorno antiguo pida ARS", async () => {
+  vi.mocked(scrapeRawTickets).mockResolvedValue(result(makeBookItems(100)));
+  const repo = makeRepo();
+  await runSyncCycle({ ...deps(repo), cfg: { ...cfg, CONVERT_TO_ARS: true, EUR_ARS_RATE: 1000 } });
+  expect(repo.upsertBatches.mock.calls[0][0][0]).toMatchObject({ precio_final: 120, moneda_final: "EUR" });
+});
+
 describe("runSyncCycle — anti-borrado", () => {
   it("NO publica si el scrape vino vacío", async () => {
     vi.mocked(scrapeRawTickets).mockResolvedValue(result([]));

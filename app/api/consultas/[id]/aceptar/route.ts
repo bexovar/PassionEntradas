@@ -49,9 +49,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
       quien,
     });
     if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status });
-    // Espejo de la API: arrancan las 24 h para pagar.
-    r.op.pago_pedido_at = new Date().toISOString();
-    refrescarTienda();
+    if (r.op.confirmada_at) refrescarTienda();
     // Por WhatsApp lo registra el admin demo; en la web acepta el cliente demo.
     const actor: Actor = porWhatsapp
       ? actorDemo()
@@ -83,7 +81,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
 
   const admin = createAdminSupabase();
   const { data, error } = await admin
-    .rpc("aceptar_cotizacion", {
+    .rpc("aceptar_con_reserva", {
       p_consulta: params.id,
       p_version: version,
       p_cliente: clienteId,
@@ -101,40 +99,12 @@ export async function POST(request: Request, { params }: { params: { id: string 
     const mensaje = status === 500 ? "No pudimos aceptar la cotización. Probá de nuevo." : error.message;
     return NextResponse.json({ error: mensaje }, { status });
   }
-  const op = data as { op_id: string; op_code: string } | null;
+  const op = data as { op_id: string; op_code: string; reserva: LineaDescontada[] | null } | null;
   if (!op) return NextResponse.json({ error: "No se pudo crear el pedido" }, { status: 500 });
 
-  // TKT-21: aceptar la cotización es quedar debiendo el pago: arrancan las
-  // 24 h. Aparte y sin trabar, como el stock: si falla, el pedido queda en
-  // "Esperando pago" sin plazo y el admin lo pide desde el panel.
-  {
-    const { error: errPago } = await admin
-      .from("operaciones")
-      .update({ pago_pedido_at: new Date().toISOString() })
-      .eq("id", op.op_id);
-    if (errPago) console.error(`[etapas] no se pudo marcar el pedido de pago de ${op.op_id}: ${errPago.message}`);
-  }
-
-  // El pedido nace confirmado: toma ya el stock de sus entradas propias (ver
-  // lib/stock.ts). Aparte y sin trabar: el pedido ya está creado; si falla,
-  // se corrige desde Entradas.
-  // Problema de stock (falla o sobreventa), para el registro de actividad.
-  let avisoStock: string | null = null;
-  try {
-    const { data: lineas, error: errStock } = await admin.rpc("stock_operacion", { p_op: op.op_id, p_tomar: true });
-    if (errStock) {
-      console.error(`[stock] no se pudo tomar stock de ${op.op_id}: ${errStock.message}`);
-      avisoStock = `No se pudo tomar stock: ${errStock.message}`;
-    } else {
-      const sobre = avisoDeSobreventa(lineas as LineaDescontada[]);
-      if (sobre) console.warn(`[stock] ${op.op_code}: ${sobre}`);
-      avisoStock = sobre;
-      refrescarTienda();
-    }
-  } catch (e) {
-    console.error(`[stock] ${op.op_id}: ${(e as Error).message}`);
-    avisoStock = `No se pudo tomar stock: ${(e as Error).message}`;
-  }
+  // 0070 aplica plazo y reserva en la aceptación solo si ya confirmó un admin.
+  const avisoStock = avisoDeSobreventa(op.reserva);
+  if (op.reserva) refrescarTienda();
 
   // Idioma del pedido que nace (sus emails van en ese): el de la tienda si
   // acepta el cliente, si no el que tenía la consulta. Aparte y sin

@@ -123,7 +123,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
 
   const { data: op } = await admin
     .from("operaciones")
-    .select("id, code, evento, sector, cantidad, monto, moneda, tipo, status, confirmada_at, entrada_recibida_at, pago_confirmado_at, cerrada_at, vendedor_alias")
+    .select("id, code, evento, sector, cantidad, monto, moneda, tipo, status, confirmada_at, entrada_recibida_at, pago_informado_at, pago_confirmado_at, cerrada_at, vendedor_alias")
     .eq("id", params.id)
     .eq("cliente_id", user.id)
     .maybeSingle();
@@ -141,6 +141,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
     .eq("id", params.id)
     .eq("cliente_id", user.id)
     .neq("status", "cancelada")
+    .is("pago_informado_at", null)
     .is("pago_confirmado_at", null)
     .is("cerrada_at", null)
     .select("id")
@@ -152,16 +153,8 @@ export async function POST(request: Request, { params }: { params: { id: string 
     if (!esInvariante) console.error("[cancelar] pedido:", error.message);
     return NextResponse.json({ error: esInvariante ? error.message : ERROR_GENERICO }, { status: esInvariante ? 409 : 500 });
   }
-  let errorStock: string | null = null;
-  if (upd) {
-    // Un pedido confirmado ya tomó su stock (lib/stock.ts): cancelarlo lo
-    // devuelve. Sin haber tomado nada no hace nada.
-    const { error: errStock } = await admin.rpc("stock_operacion", { p_op: params.id, p_tomar: false });
-    if (errStock) {
-      console.error(`[stock] no se pudo devolver stock de ${params.id}: ${errStock.message}`);
-      errorStock = errStock.message;
-    } else refrescarTienda();
-  }
+  // El trigger de 0067 ya devolvió la reserva al cancelar.
+  if (upd) refrescarTienda();
   if (!upd) {
     return NextResponse.json(
       { error: "El pedido ya avanzó; para cancelarlo escribinos" },
@@ -173,7 +166,6 @@ export async function POST(request: Request, { params }: { params: { id: string 
     actividadCancelar(actorDe(user), "pedido", op, {
       status: op.status,
       confirmado: !!op.confirmada_at,
-      ...(errorStock ? { stock: `No se pudo devolver el stock: ${errorStock}` } : {}),
     })
   );
   await avisar(

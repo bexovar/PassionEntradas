@@ -1,3 +1,4 @@
+import { precioPortalIncompatible } from "@/lib/tickets";
 import { NextResponse } from "next/server";
 import { createServerSupabase, createAdminSupabase } from "@/lib/supabase/server";
 import { esStaff, getRol } from "@/lib/auth";
@@ -40,7 +41,7 @@ function enVenta(
   moneda: string | null | undefined,
   tasas: Tasas
 ): number | null {
-  if (valor == null) return null;
+  if (valor == null || precioPortalIncompatible(source, moneda)) return null;
   const n = Number(valor);
   if (!Number.isFinite(n) || n <= 0) return null;
   return Math.round(n * factorAVenta(source, moneda, tasas) * 100) / 100;

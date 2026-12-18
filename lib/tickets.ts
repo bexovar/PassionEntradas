@@ -171,13 +171,17 @@ export function valorComparableUsd(
  * Deja el catálogo listo para la tienda: precio_final en su moneda de venta,
  * con la moneda y el valor comparable al lado. La tienda no vuelve a convertir.
  */
+export function precioPortalIncompatible(source: TicketSource, moneda?: string | null) {
+  return source === "portal" && moneda?.toUpperCase() === "ARS";
+}
+
 export function normalizarPrecios<
   T extends { precio_final: number | null; source: TicketSource; moneda_final?: string | null }
 >(rows: T[], tasas: number | Tasas): (T & { moneda_venta: MonedaVenta; precio_cmp: number | null })[] {
   return rows.map((t) => {
     const moneda_venta = monedaDeVenta(t.source, t.moneda_final);
     const precio =
-      t.precio_final == null ? null : t.precio_final * factorAVenta(t.source, t.moneda_final, tasas);
+      t.precio_final == null || precioPortalIncompatible(t.source, t.moneda_final) ? null : t.precio_final * factorAVenta(t.source, t.moneda_final, tasas);
     return {
       ...t,
       precio_final: precio,
